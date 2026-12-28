@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -108,6 +109,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -125,6 +129,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -355,6 +360,16 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
         }
     }
 
+    val rootFocusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    var isSearchFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(activeDialog) {
+        if (activeDialog == null && !isSearchFocused) {
+            runCatching { rootFocusRequester.requestFocus() }
+        }
+    }
+
     val bookmarks = remember(pinnedPaths) { vm.getQuickBookmarks() }
     val activePaneState = if (activeSide == PaneSide.LEFT) leftPane else rightPane
     val leftLabel = if (leftPane.isInsideZip) File(leftPane.activeZipPath ?: "").name else File(leftPane.currentPath).name.ifBlank { "Internal" }.let { if (leftPane.currentPath == vm.rootPath) "Internal" else it }
@@ -403,10 +418,20 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .background(CommanderColors.BgRoot)
+            .focusRequester(rootFocusRequester)
+            .focusable()
             .onPreviewKeyEvent { ev ->
                 ctrlHeld = ev.isCtrlPressed
                 shiftHeld = ev.isShiftPressed
                 if (ev.type != KeyEventType.KeyDown || activeDialog != null) return@onPreviewKeyEvent false
+                if (isSearchFocused) {
+                    if (ev.key == Key.Escape) {
+                        focusManager.clearFocus()
+                        runCatching { rootFocusRequester.requestFocus() }
+                        return@onPreviewKeyEvent true
+                    }
+                    return@onPreviewKeyEvent false
+                }
                 when {
                     ev.key == Key.Tab -> { vm.switchPane(); true }
                     ev.key == Key.DirectionDown -> { vm.moveCursor(1); true }
@@ -871,7 +896,9 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                 }
                                 inner()
                             },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged { isSearchFocused = it.isFocused }
                         )
                         if (activePaneState.searchQuery.isNotEmpty()) {
                             Icon(

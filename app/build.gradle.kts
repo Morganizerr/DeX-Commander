@@ -12,8 +12,8 @@ android {
         applicationId = "com.morganizerr.dexcommander"
         minSdk = 29
         targetSdk = 29
-        versionCode = 18
-        versionName = "2.0.2"
+        versionCode = 19
+        versionName = "2.0.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
