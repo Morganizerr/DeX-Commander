@@ -66,9 +66,12 @@ data class PaneState(
         } else currentPath
 
     val visibleEntries: List<FileEntry>
-        get() = if (searchQuery.isBlank()) entries else {
-            val q = searchQuery.trim().lowercase()
-            entries.filter { it.category == FileCategory.PARENT || it.name.lowercase().contains(q) }
+        get() {
+            val base = if (isInsideZip) entries else entries.filter { it.category != FileCategory.PARENT }
+            return if (searchQuery.isBlank()) base else {
+                val q = searchQuery.trim().lowercase()
+                base.filter { it.category == FileCategory.PARENT || it.name.lowercase().contains(q) }
+            }
         }
 }
 

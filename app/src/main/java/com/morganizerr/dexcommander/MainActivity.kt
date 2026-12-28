@@ -114,6 +114,7 @@ import java.io.File
 
 private sealed class CommanderDialog {
     data object NewFolder : CommanderDialog()
+    data object NewFile : CommanderDialog()
     data class Rename(val initialName: String) : CommanderDialog()
     data class DeleteConfirm(val count: Int, val firstName: String) : CommanderDialog()
     data class CreateZip(val defaultName: String) : CommanderDialog()
@@ -168,6 +169,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
 
     var activeDialog by remember { mutableStateOf<CommanderDialog?>(null) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    var newMenuExpanded by remember { mutableStateOf(false) }
 
     val legacyPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -320,14 +322,50 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            CommandBarButton(
-                icon = Icons.Default.AddCircleOutline,
-                label = "New",
-                tint = CommanderColors.TextPrimary,
-                trailingIcon = Icons.Default.KeyboardArrowDown,
-                enabled = !activePaneState.isInsideZip,
-                onClick = { activeDialog = CommanderDialog.NewFolder }
-            )
+            Box {
+                CommandBarButton(
+                    icon = Icons.Default.AddCircleOutline,
+                    label = "New",
+                    tint = CommanderColors.TextPrimary,
+                    trailingIcon = Icons.Default.KeyboardArrowDown,
+                    enabled = !activePaneState.isInsideZip,
+                    onClick = { newMenuExpanded = true }
+                )
+                DropdownMenu(
+                    expanded = newMenuExpanded,
+                    onDismissRequest = { newMenuExpanded = false },
+                    modifier = Modifier.background(CommanderColors.BgCard)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("New Folder", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                        onClick = {
+                            newMenuExpanded = false
+                            activeDialog = CommanderDialog.NewFolder
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("New Text File", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                        onClick = {
+                            newMenuExpanded = false
+                            activeDialog = CommanderDialog.NewFile
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                "Paste",
+                                color = if (clipboard != null) CommanderColors.AccentCyan else CommanderColors.TextMuted,
+                                fontSize = 13.sp
+                            )
+                        },
+                        enabled = clipboard != null,
+                        onClick = {
+                            newMenuExpanded = false
+                            vm.pasteClipboard()
+                        }
+                    )
+                }
+            }
 
             ToolbarDivider()
 
@@ -732,8 +770,12 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                         .fillMaxHeight()
                         .background(CommanderColors.BorderSubtle)
                 )
+                val folderEntries = activePaneState.entries.filter { it.category != FileCategory.PARENT }
                 PreviewInspectorPanel(
                     preview = preview,
+                    folderName = activeFolderName,
+                    folderItemCount = folderEntries.size,
+                    folderTotalBytes = folderEntries.filterNot { it.isDirectory }.sumOf { it.sizeBytes },
                     onOpenExternal = { vm.openExternally(it) },
                     onEnterZip = { vm.enterZip(activeSide, it.path, "") },
                     onExtractOpposite = {
@@ -764,7 +806,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 append("$realCount items")
                 if (selCount > 0) {
                     append("   |   $selCount item selected (${Formatters.formatSize(selBytes)})")
-                } else if (statusBanner.isNotBlank() && statusBanner != "Siap") {
+                } else if (statusBanner.isNotBlank() && statusBanner != "Ready") {
                     append("   |   $statusBanner")
                 }
             }
@@ -815,10 +857,10 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
     when (val dlg = activeDialog) {
         is CommanderDialog.NewFolder -> {
             InputDialog(
-                title = "Buat Folder Baru",
-                placeholder = "Nama folder",
+                title = "New Folder",
+                placeholder = "Folder name",
                 initialValue = "",
-                confirmLabel = "Buat",
+                confirmLabel = "Create",
                 onDismiss = { activeDialog = null },
                 onConfirm = {
                     vm.createFolder(it)
@@ -826,12 +868,25 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 }
             )
         }
+        is CommanderDialog.NewFile -> {
+            InputDialog(
+                title = "New Text File",
+                placeholder = "notes.txt",
+                initialValue = "untitled.txt",
+                confirmLabel = "Create",
+                onDismiss = { activeDialog = null },
+                onConfirm = {
+                    vm.createTextFile(it)
+                    activeDialog = null
+                }
+            )
+        }
         is CommanderDialog.Rename -> {
             InputDialog(
-                title = "Ganti Nama",
-                placeholder = "Nama baru",
+                title = "Rename",
+                placeholder = "New name",
                 initialValue = dlg.initialName,
-                confirmLabel = "Simpan",
+                confirmLabel = "Save",
                 onDismiss = { activeDialog = null },
                 onConfirm = {
                     vm.renameSelected(it)
@@ -841,10 +896,10 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
         }
         is CommanderDialog.CreateZip -> {
             InputDialog(
-                title = "Kompres ke Arsip ZIP",
-                placeholder = "nama-arsip.zip",
+                title = "Compress to ZIP Archive",
+                placeholder = "archive-name.zip",
                 initialValue = dlg.defaultName,
-                confirmLabel = "Buat ZIP",
+                confirmLabel = "Create ZIP",
                 onDismiss = { activeDialog = null },
                 onConfirm = {
                     vm.compressSelected(it)
@@ -856,11 +911,11 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = CommanderColors.BgCard,
-                title = { Text("Hapus ${dlg.count} item?", color = CommanderColors.TextPrimary) },
+                title = { Text("Delete ${dlg.count} item(s)?", color = CommanderColors.TextPrimary) },
                 text = {
                     Text(
-                        if (dlg.count == 1) "Hapus permanen \"${dlg.firstName}\"? Tindakan ini tidak bisa dibatalkan."
-                        else "Hapus permanen ${dlg.count} file/folder yang dipilih? Tindakan ini tidak bisa dibatalkan.",
+                        if (dlg.count == 1) "Permanently delete \"${dlg.firstName}\"? This action cannot be undone."
+                        else "Permanently delete ${dlg.count} selected item(s)? This action cannot be undone.",
                         color = CommanderColors.TextSecondary,
                         fontSize = 13.sp
                     )
@@ -872,11 +927,11 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                             activeDialog = null
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentRed)
-                    ) { Text("Hapus", color = Color.White) }
+                    ) { Text("Delete", color = Color.White) }
                 },
                 dismissButton = {
                     TextButton(onClick = { activeDialog = null }) {
-                        Text("Batal", color = CommanderColors.TextSecondary)
+                        Text("Cancel", color = CommanderColors.TextSecondary)
                     }
                 }
             )
@@ -885,10 +940,10 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = CommanderColors.BgCard,
-                title = { Text("Ekstrak ${dlg.zipName}", color = CommanderColors.TextPrimary, fontSize = 16.sp) },
+                title = { Text("Extract ${dlg.zipName}", color = CommanderColors.TextPrimary, fontSize = 16.sp) },
                 text = {
                     Text(
-                        "Pilih tujuan ekstraksi arsip ZIP:",
+                        "Choose extraction destination:",
                         color = CommanderColors.TextSecondary,
                         fontSize = 13.sp
                     )
@@ -902,19 +957,19 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                     activeDialog = null
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentGreen)
-                            ) { Text("Panel Sebelah", color = CommanderColors.BgRoot) }
+                            ) { Text("Other Pane", color = CommanderColors.BgRoot) }
                         }
                         OutlinedButton(
                             onClick = {
                                 vm.extractSelectedTo(toOpposite = false)
                                 activeDialog = null
                             }
-                        ) { Text("Folder Ini", color = CommanderColors.AccentCyan) }
+                        ) { Text("Here", color = CommanderColors.AccentCyan) }
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { activeDialog = null }) {
-                        Text("Batal", color = CommanderColors.TextSecondary)
+                        Text("Cancel", color = CommanderColors.TextSecondary)
                     }
                 }
             )
@@ -1006,7 +1061,7 @@ private fun InputDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Batal", color = CommanderColors.TextSecondary)
+                Text("Cancel", color = CommanderColors.TextSecondary)
             }
         }
     )
@@ -1042,7 +1097,7 @@ private fun PermissionGateScreen(onGrantClick: () -> Unit) {
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "File & Archive Manager bergaya Windows 11 untuk Samsung DeX.",
+                "Windows 11-style File & Archive Manager for Samsung DeX.",
                 color = CommanderColors.TextSecondary,
                 fontSize = 13.sp
             )
@@ -1052,7 +1107,7 @@ private fun PermissionGateScreen(onGrantClick: () -> Unit) {
                 colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentCyan),
                 shape = RoundedCornerShape(6.dp)
             ) {
-                Text("Izinkan Akses Penyimpanan", color = CommanderColors.BgRoot, fontWeight = FontWeight.SemiBold)
+                Text("Grant Storage Access", color = CommanderColors.BgRoot, fontWeight = FontWeight.SemiBold)
             }
         }
     }

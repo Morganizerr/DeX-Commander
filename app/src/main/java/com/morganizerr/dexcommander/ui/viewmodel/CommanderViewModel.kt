@@ -82,7 +82,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
     private val _pinnedPaths = MutableStateFlow(prefs.pinnedPaths)
     val pinnedPaths: StateFlow<Set<String>> = _pinnedPaths.asStateFlow()
 
-    private val _statusBanner = MutableStateFlow("Siap")
+    private val _statusBanner = MutableStateFlow("Ready")
     val statusBanner: StateFlow<String> = _statusBanner.asStateFlow()
 
     private val _hasStoragePermission = MutableStateFlow(false)
@@ -99,7 +99,6 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun getQuickBookmarks(): List<QuickBookmark> {
         val defaults = listOf(
-            QuickBookmark("Home", rootPath),
             QuickBookmark("Internal", rootPath),
             QuickBookmark("Download", "$rootPath/Download"),
             QuickBookmark("Documents", "$rootPath/Documents"),
@@ -116,17 +115,17 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
     fun togglePinCurrentFolder() {
         val pane = activePaneFlow().value
         if (pane.isInsideZip) {
-            notifyStatus("Tidak bisa pin folder di dalam ZIP")
+            notifyStatus("Cannot pin a folder inside a ZIP")
             return
         }
         val path = pane.currentPath
         val updated = _pinnedPaths.value.toMutableSet()
         if (updated.contains(path)) {
             updated.remove(path)
-            notifyStatus("Bookmark dihapus: ${File(path).name}")
+            notifyStatus("Unpinned: ${File(path).name}")
         } else {
             updated.add(path)
-            notifyStatus("Bookmark disimpan: ${File(path).name}")
+            notifyStatus("Pinned: ${File(path).name}")
         }
         _pinnedPaths.value = updated
         prefs.pinnedPaths = updated
@@ -179,7 +178,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         _showHidden.value = next
         prefs.showHidden = next
         refreshAll()
-        notifyStatus(if (next) "File tersembunyi ditampilkan" else "File tersembunyi disembunyikan")
+        notifyStatus(if (next) "Showing hidden files" else "Hidden files hidden")
     }
 
     fun setSort(field: SortField, ascending: Boolean? = null) {
@@ -244,7 +243,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
                     selectedPaths = emptySet(),
                     cursorIndex = 0,
                     isLoading = false,
-                    errorMessage = err.message ?: "Gagal membaca folder"
+                    errorMessage = err.message ?: "Failed to read folder"
                 )
             }
         }
@@ -347,7 +346,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             searchQuery = ""
         )
         reloadPane(side)
-        notifyStatus("Membuka arsip ZIP: ${File(zipPath).name}")
+        notifyStatus("Browsing ZIP: ${File(zipPath).name}")
     }
 
     fun onEntryClicked(side: PaneSide, entry: FileEntry, index: Int) {
@@ -437,7 +436,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         }
         val targets = getTargetEntries(pane.side)
         if (targets.isEmpty()) {
-            notifyStatus("Pilih file atau folder dulu")
+            notifyStatus("Select a file or folder first")
             return
         }
         _clipboard.value = ClipboardState(
@@ -451,12 +450,12 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun pasteClipboard() {
         val clip = _clipboard.value ?: run {
-            notifyStatus("Clipboard kosong")
+            notifyStatus("Clipboard is empty")
             return
         }
         val targetPane = getActivePane()
         if (targetPane.isInsideZip) {
-            notifyStatus("Tidak bisa paste ke dalam arsip ZIP")
+            notifyStatus("Cannot paste inside a ZIP archive")
             return
         }
         val destDir = File(targetPane.currentPath)
@@ -501,7 +500,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         }
         val targets = getTargetEntries(srcPane.side)
         if (targets.isEmpty()) {
-            notifyStatus("Pilih file atau folder dulu")
+            notifyStatus("Select a file or folder first")
             return
         }
         val destDir = File(dstPane.currentPath)
@@ -524,7 +523,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
     fun createFolder(name: String) {
         val pane = getActivePane()
         if (pane.isInsideZip) {
-            notifyStatus("Tidak bisa membuat folder di dalam ZIP")
+            notifyStatus("Cannot create a folder inside a ZIP")
             return
         }
         viewModelScope.launch {
@@ -533,9 +532,35 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             }
             res.onSuccess {
                 refreshAll()
-                notifyStatus("Folder dibuat: ${it.name}")
+                notifyStatus("Folder created: ${it.name}")
             }.onFailure {
-                notifyStatus("Gagal: ${it.message}")
+                notifyStatus("Failed: ${it.message}")
+            }
+        }
+    }
+
+    fun createTextFile(name: String) {
+        val pane = getActivePane()
+        if (pane.isInsideZip) {
+            notifyStatus("Cannot create a file inside a ZIP archive")
+            return
+        }
+        val safeName = name.trim().replace('/', '_').replace('\\', '_')
+        if (safeName.isBlank()) return
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = File(pane.currentPath, safeName)
+                    if (file.exists()) error("File already exists")
+                    file.createNewFile()
+                    file
+                }
+            }
+            res.onSuccess {
+                refreshAll()
+                notifyStatus("File created: ${it.name}")
+            }.onFailure {
+                notifyStatus("Failed: ${it.message}")
             }
         }
     }
@@ -550,9 +575,9 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             }
             res.onSuccess {
                 refreshAll()
-                notifyStatus("Diubah menjadi: ${it.name}")
+                notifyStatus("Renamed to: ${it.name}")
             }.onFailure {
-                notifyStatus("Gagal rename: ${it.message}")
+                notifyStatus("Rename failed: ${it.message}")
             }
         }
     }
@@ -560,7 +585,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
     fun deleteSelected() {
         val pane = getActivePane()
         if (pane.isInsideZip) {
-            notifyStatus("Tidak bisa menghapus file di dalam ZIP")
+            notifyStatus("Cannot delete files inside a ZIP")
             return
         }
         val targets = getTargetEntries(pane.side)
@@ -592,7 +617,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
                 _operation.value = OperationStatus("Kompresi ZIP", fileName, done, total, true)
             }
             res.getOrThrow()
-            "Arsip dibuat: ${outputZip.name}"
+            "Archive created: ${outputZip.name}"
         }
     }
 
@@ -604,7 +629,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             getTargetEntries(srcPane.side).firstOrNull { Formatters.isZipArchive(it.name) }?.path
         }
         if (zipPath == null) {
-            notifyStatus("Pilih file .zip dulu")
+            notifyStatus("Select a .zip file first")
             return
         }
         val targetBase = if (toOpposite && !getOppositePane().isInsideZip) {

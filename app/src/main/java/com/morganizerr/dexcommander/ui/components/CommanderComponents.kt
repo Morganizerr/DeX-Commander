@@ -336,16 +336,16 @@ fun FilePanePanel(
             if (hasMultiSelect) {
                 Spacer(Modifier.width(28.dp))
             }
-            SortHeaderCell("Name", SortField.NAME, pane, showDivider = true, modifier = Modifier.weight(1.9f)) {
+            SortHeaderCell("Name", SortField.NAME, pane, showDivider = true, modifier = Modifier.weight(1.8f)) {
                 onSortClick(SortField.NAME)
             }
-            SortHeaderCell("Date modified", SortField.DATE, pane, showDivider = true, modifier = Modifier.width(126.dp)) {
+            SortHeaderCell("Date modified", SortField.DATE, pane, showDivider = true, modifier = Modifier.width(148.dp)) {
                 onSortClick(SortField.DATE)
             }
-            SortHeaderCell("Type", SortField.TYPE, pane, showDivider = true, modifier = Modifier.width(88.dp)) {
+            SortHeaderCell("Type", SortField.TYPE, pane, showDivider = true, modifier = Modifier.width(104.dp)) {
                 onSortClick(SortField.TYPE)
             }
-            SortHeaderCell("Size", SortField.SIZE, pane, showDivider = false, modifier = Modifier.width(78.dp), alignEnd = true) {
+            SortHeaderCell("Size", SortField.SIZE, pane, showDivider = false, modifier = Modifier.width(82.dp), alignEnd = true) {
                 onSortClick(SortField.SIZE)
             }
         }
@@ -373,7 +373,7 @@ fun FilePanePanel(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Kembali ke folder atas",
+                            text = "Go up one folder",
                             color = CommanderColors.AccentCyan,
                             fontSize = 12.sp,
                             modifier = Modifier.clickable { onUp() }
@@ -382,7 +382,7 @@ fun FilePanePanel(
                 }
                 pane.visibleEntries.isEmpty() -> {
                     Text(
-                        text = "Folder kosong",
+                        text = "This folder is empty",
                         color = CommanderColors.TextMuted,
                         fontSize = 13.sp,
                         modifier = Modifier.align(Alignment.Center)
@@ -483,9 +483,9 @@ private fun FileRow(
     val typeLabel = when {
         entry.category == FileCategory.PARENT -> ""
         entry.isDirectory -> "Folder"
-        entry.category == FileCategory.ZIP -> "ZIP archive"
-        entry.category == FileCategory.APK -> "APK package"
-        entry.extension.isNotBlank() -> "${entry.extension.uppercase()} file"
+        entry.category == FileCategory.ZIP -> "ZIP Archive"
+        entry.category == FileCategory.APK -> "APK"
+        entry.extension.isNotBlank() -> "${entry.extension.uppercase()} File"
         else -> "File"
     }
 
@@ -522,7 +522,7 @@ private fun FileRow(
 
         // Name column
         Row(
-            modifier = Modifier.weight(1.9f).padding(end = 8.dp),
+            modifier = Modifier.weight(1.8f).padding(end = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
@@ -546,19 +546,19 @@ private fun FileRow(
         Text(
             text = if (entry.category == FileCategory.PARENT) "" else Formatters.formatDate(entry.lastModifiedMs),
             color = CommanderColors.TextSecondary,
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             maxLines = 1,
-            modifier = Modifier.width(126.dp).padding(end = 8.dp)
+            modifier = Modifier.width(148.dp).padding(end = 8.dp)
         )
 
         // Type column
         Text(
             text = typeLabel,
             color = CommanderColors.TextSecondary,
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(88.dp).padding(end = 8.dp)
+            modifier = Modifier.width(104.dp).padding(end = 8.dp)
         )
 
         // Size column
@@ -569,9 +569,9 @@ private fun FileRow(
                 else -> Formatters.formatSize(entry.sizeBytes)
             },
             color = CommanderColors.TextSecondary,
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             maxLines = 1,
-            modifier = Modifier.width(78.dp),
+            modifier = Modifier.width(82.dp),
             textAlign = androidx.compose.ui.text.style.TextAlign.End
         )
     }
@@ -593,12 +593,64 @@ private fun iconForCategory(category: FileCategory): Pair<ImageVector, Color> = 
 @Composable
 fun PreviewInspectorPanel(
     preview: PreviewState,
+    folderName: String,
+    folderItemCount: Int,
+    folderTotalBytes: Long,
     onOpenExternal: (FileEntry) -> Unit,
     onEnterZip: (FileEntry) -> Unit,
     onExtractOpposite: (FileEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var contentsExpanded by remember { mutableStateOf(true) }
+
+    val entry = preview.entry
+    if (entry == null) {
+        Column(
+            modifier = modifier
+                .fillMaxHeight()
+                .background(CommanderColors.BgPreview)
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CommanderColors.AccentFolder.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.FolderOpen,
+                    contentDescription = null,
+                    tint = CommanderColors.AccentFolder,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = folderName,
+                color = CommanderColors.TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "$folderItemCount item${if (folderItemCount == 1) "" else "s"} · ${Formatters.formatSize(folderTotalBytes)}",
+                color = CommanderColors.TextSecondary,
+                fontSize = 12.sp
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "Select a file to view details & preview",
+                color = CommanderColors.TextMuted,
+                fontSize = 11.sp
+            )
+        }
+        return
+    }
 
     Column(
         modifier = modifier
@@ -607,17 +659,6 @@ fun PreviewInspectorPanel(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        val entry = preview.entry
-        if (entry == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    "Pilih file untuk melihat detail & preview",
-                    color = CommanderColors.TextMuted,
-                    fontSize = 12.sp
-                )
-            }
-            return@Column
-        }
 
         // Header icon + full untruncated filename
         val (icon, tint) = iconForCategory(entry.category)
@@ -859,7 +900,7 @@ fun PreviewInspectorPanel(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = txt.content.ifEmpty { "(file kosong)" },
+                        text = txt.content.ifEmpty { "(empty file)" },
                         color = CommanderColors.TextSecondary,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
