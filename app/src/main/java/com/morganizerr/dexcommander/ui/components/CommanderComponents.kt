@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -166,6 +167,7 @@ fun SidebarNavigationPane(
     bookmarks: List<QuickBookmark>,
     currentPath: String,
     isInsideZip: Boolean,
+    compact: Boolean = false,
     onNavigate: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -177,7 +179,7 @@ fun SidebarNavigationPane(
             .fillMaxHeight()
             .background(CommanderColors.BgSidebar)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            .padding(horizontal = if (compact) 4.dp else 8.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         defaultItems.forEach { bm ->
@@ -187,6 +189,7 @@ fun SidebarNavigationPane(
                 icon = sidebarIconFor(bm.label, false),
                 iconTint = if (isSelected) CommanderColors.AccentCyan else CommanderColors.TextSecondary,
                 selected = isSelected,
+                compact = compact,
                 onClick = { onNavigate(bm.path) }
             )
         }
@@ -195,16 +198,18 @@ fun SidebarNavigationPane(
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(
                 color = CommanderColors.BorderSubtle,
-                modifier = Modifier.padding(horizontal = 8.dp)
+                modifier = Modifier.padding(horizontal = if (compact) 4.dp else 8.dp)
             )
             Spacer(Modifier.height(6.dp))
-            Text(
-                text = "Pinned",
-                color = CommanderColors.TextMuted,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-            )
+            if (!compact) {
+                Text(
+                    text = "Pinned",
+                    color = CommanderColors.TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
             pinnedItems.forEach { bm ->
                 val isSelected = !isInsideZip && currentPath == bm.path
                 SidebarItemRow(
@@ -212,6 +217,7 @@ fun SidebarNavigationPane(
                     icon = Icons.Default.PushPin,
                     iconTint = CommanderColors.AccentAmber,
                     selected = isSelected,
+                    compact = compact,
                     onClick = { onNavigate(bm.path) }
                 )
             }
@@ -225,6 +231,7 @@ private fun SidebarItemRow(
     icon: ImageVector,
     iconTint: Color,
     selected: Boolean,
+    compact: Boolean,
     onClick: () -> Unit
 ) {
     Row(
@@ -234,32 +241,37 @@ private fun SidebarItemRow(
             .clip(RoundedCornerShape(6.dp))
             .background(if (selected) CommanderColors.BgRowSelected else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(end = if (compact) 0.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (compact) Arrangement.Center else Arrangement.Start
     ) {
-        Box(
-            modifier = Modifier
-                .width(3.dp)
-                .height(if (selected) 18.dp else 0.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(if (selected) CommanderColors.AccentCyan else Color.Transparent)
-        )
-        Spacer(Modifier.width(9.dp))
+        if (!compact) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(if (selected) 18.dp else 0.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(if (selected) CommanderColors.AccentCyan else Color.Transparent)
+            )
+            Spacer(Modifier.width(9.dp))
+        }
         Icon(
             imageVector = icon,
-            contentDescription = null,
+            contentDescription = label,
             tint = iconTint,
             modifier = Modifier.size(18.dp)
         )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = label,
-            color = if (selected) CommanderColors.TextPrimary else CommanderColors.TextSecondary,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        if (!compact) {
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = label,
+                color = if (selected) CommanderColors.TextPrimary else CommanderColors.TextSecondary,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -357,33 +369,42 @@ fun FilePanePanel(
             HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
         }
 
-        if (viewMode == ViewMode.DETAILS) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (hasMultiSelect) {
-                    Spacer(Modifier.width(28.dp))
-                }
-                SortHeaderCell("Name", SortField.NAME, pane, showDivider = true, modifier = Modifier.weight(1.8f)) {
-                    onSortClick(SortField.NAME)
-                }
-                SortHeaderCell("Date modified", SortField.DATE, pane, showDivider = true, modifier = Modifier.width(148.dp)) {
-                    onSortClick(SortField.DATE)
-                }
-                SortHeaderCell("Type", SortField.TYPE, pane, showDivider = true, modifier = Modifier.width(104.dp)) {
-                    onSortClick(SortField.TYPE)
-                }
-                SortHeaderCell("Size", SortField.SIZE, pane, showDivider = false, modifier = Modifier.width(82.dp), alignEnd = true) {
-                    onSortClick(SortField.SIZE)
-                }
-            }
-            HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
-        }
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val showDate = maxWidth >= 560.dp
+            val showType = maxWidth >= 420.dp
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                if (viewMode == ViewMode.DETAILS) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (hasMultiSelect) {
+                            Spacer(Modifier.width(28.dp))
+                        }
+                        SortHeaderCell("Name", SortField.NAME, pane, showDivider = showDate || showType, modifier = Modifier.weight(1f)) {
+                            onSortClick(SortField.NAME)
+                        }
+                        if (showDate) {
+                            SortHeaderCell("Date modified", SortField.DATE, pane, showDivider = showType, modifier = Modifier.width(138.dp)) {
+                                onSortClick(SortField.DATE)
+                            }
+                        }
+                        if (showType) {
+                            SortHeaderCell("Type", SortField.TYPE, pane, showDivider = true, modifier = Modifier.width(94.dp)) {
+                                onSortClick(SortField.TYPE)
+                            }
+                        }
+                        SortHeaderCell("Size", SortField.SIZE, pane, showDivider = false, modifier = Modifier.width(72.dp), alignEnd = true) {
+                            onSortClick(SortField.SIZE)
+                        }
+                    }
+                    HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
                 pane.isLoading -> {
                     CircularProgressIndicator(
@@ -460,6 +481,8 @@ fun FilePanePanel(
                                 isSelected = isSelected,
                                 isCursor = isCursor,
                                 showCheckbox = hasMultiSelect,
+                                showDate = showDate,
+                                showType = showType,
                                 isPinned = entry.path in pinnedPaths,
                                 isInsideZip = pane.isInsideZip,
                                 contextCallbacks = contextCallbacks,
@@ -471,7 +494,9 @@ fun FilePanePanel(
                         }
                     }
                 }
+                }
             }
+        }
         }
     }
 }
@@ -617,6 +642,8 @@ private fun FileRow(
     isSelected: Boolean,
     isCursor: Boolean,
     showCheckbox: Boolean,
+    showDate: Boolean,
+    showType: Boolean,
     isPinned: Boolean,
     isInsideZip: Boolean,
     contextCallbacks: EntryContextCallbacks,
@@ -687,42 +714,46 @@ private fun FileRow(
             }
 
             Row(
-                modifier = Modifier.weight(1.8f).padding(end = 8.dp),
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = tint,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(18.dp)
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = entry.name,
                     color = if (entry.isHidden && entry.category != FileCategory.PARENT) CommanderColors.TextSecondary else CommanderColors.TextPrimary,
-                    fontSize = 13.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = if (entry.isDirectory) FontWeight.Medium else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Text(
-                text = if (entry.category == FileCategory.PARENT) "" else Formatters.formatDate(entry.lastModifiedMs),
-                color = CommanderColors.TextSecondary,
-                fontSize = 11.5.sp,
-                maxLines = 1,
-                modifier = Modifier.width(148.dp).padding(end = 8.dp)
-            )
+            if (showDate) {
+                Text(
+                    text = if (entry.category == FileCategory.PARENT) "" else Formatters.formatDate(entry.lastModifiedMs),
+                    color = CommanderColors.TextSecondary,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    modifier = Modifier.width(138.dp).padding(end = 8.dp)
+                )
+            }
 
-            Text(
-                text = typeLabel,
-                color = CommanderColors.TextSecondary,
-                fontSize = 11.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(104.dp).padding(end = 8.dp)
-            )
+            if (showType) {
+                Text(
+                    text = typeLabel,
+                    color = CommanderColors.TextSecondary,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.width(94.dp).padding(end = 8.dp)
+                )
+            }
 
             Text(
                 text = when {
@@ -733,7 +764,7 @@ private fun FileRow(
                 color = CommanderColors.TextSecondary,
                 fontSize = 11.5.sp,
                 maxLines = 1,
-                modifier = Modifier.width(82.dp),
+                modifier = Modifier.width(72.dp),
                 textAlign = TextAlign.End
             )
         }
@@ -945,7 +976,7 @@ fun PreviewInspectorPanel(
             .fillMaxHeight()
             .background(CommanderColors.BgPreview)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
         val (icon, tint) = iconForCategory(entry.category)
         Row(
@@ -974,7 +1005,7 @@ fun PreviewInspectorPanel(
             )
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
 
         val typeText = when {
             entry.isDirectory -> "Folder"
@@ -1005,7 +1036,7 @@ fun PreviewInspectorPanel(
         val isZip = !entry.isDirectory && Formatters.isZipArchive(entry.name) && !entry.isVirtualZipEntry
 
         if (canOpen || isArchive) {
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(10.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -1102,7 +1133,7 @@ fun PreviewInspectorPanel(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
 
         // Contents / Preview / APK Info Card
         Column(

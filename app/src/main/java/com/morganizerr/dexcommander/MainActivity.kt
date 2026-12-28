@@ -510,7 +510,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
 
             CommandBarButton(
                 icon = Icons.Default.VerticalSplit,
-                label = "Dual Pane",
+                label = "Dual",
                 active = dualPane,
                 onClick = { vm.toggleDualPane() }
             )
@@ -541,8 +541,6 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
             Box {
                 CommandBarButton(
                     icon = Icons.Default.Palette,
-                    label = "Theme",
-                    trailingIcon = Icons.Default.KeyboardArrowDown,
                     onClick = { themeMenuExpanded = true }
                 )
                 DropdownMenu(
@@ -773,12 +771,14 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 .weight(1f)
                 .fillMaxWidth()
         ) {
+            val compactSidebar = dualPane && showPreview
             SidebarNavigationPane(
                 bookmarks = bookmarks,
                 currentPath = activePaneState.currentPath,
                 isInsideZip = activePaneState.isInsideZip,
+                compact = compactSidebar,
                 onNavigate = { vm.navigateTo(activeSide, it) },
-                modifier = Modifier.width(172.dp)
+                modifier = Modifier.width(if (compactSidebar) 50.dp else 164.dp)
             )
             Box(
                 modifier = Modifier
@@ -880,7 +880,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                         vm.extractSelectedTo(toOpposite = dualPane)
                     },
                     onCopyPath = { vm.copyPathToClipboard(it.path) },
-                    modifier = Modifier.width(276.dp)
+                    modifier = Modifier.width(if (dualPane) 248.dp else 276.dp)
                 )
             }
         }
@@ -1115,9 +1115,9 @@ private fun ExplorerTab(
 private fun ToolbarDivider() {
     Box(
         modifier = Modifier
-            .padding(horizontal = 6.dp)
+            .padding(horizontal = 3.dp)
             .width(1.dp)
-            .height(22.dp)
+            .height(20.dp)
             .background(CommanderColors.Border)
     )
 }
