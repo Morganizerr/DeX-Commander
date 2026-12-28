@@ -45,6 +45,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Archive
@@ -73,6 +74,8 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -106,12 +109,14 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.morganizerr.dexcommander.core.Formatters
+import com.morganizerr.dexcommander.core.PowerFeatures
 import com.morganizerr.dexcommander.model.ClipboardMode
 import com.morganizerr.dexcommander.model.FileCategory
 import com.morganizerr.dexcommander.model.PaneSide
@@ -133,7 +138,9 @@ private sealed class CommanderDialog {
     data object NewFolder : CommanderDialog()
     data object NewFile : CommanderDialog()
     data class Rename(val initialName: String) : CommanderDialog()
-    data class DeleteConfirm(val count: Int, val firstName: String) : CommanderDialog()
+    data class BatchRename(val count: Int, val sampleName: String, val isDirectory: Boolean) : CommanderDialog()
+    data class TextEditor(val filePath: String, val fileName: String) : CommanderDialog()
+    data class DeleteConfirm(val count: Int, val firstName: String, val insideTrash: Boolean) : CommanderDialog()
     data class CreateZip(val defaultName: String) : CommanderDialog()
     data class ExtractZip(val zipName: String) : CommanderDialog()
 }
@@ -187,6 +194,9 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
     val storageStats by vm.storageStats.collectAsState()
     val pinnedPaths by vm.pinnedPaths.collectAsState()
     val statusBanner by vm.statusBanner.collectAsState()
+    val recursiveSearch by vm.recursiveSearch.collectAsState()
+    val fileHashes by vm.fileHashes.collectAsState()
+    val isComputingHash by vm.isComputingHash.collectAsState()
 
     var activeDialog by remember { mutableStateOf<CommanderDialog?>(null) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -236,9 +246,10 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
     val rightLabel = if (rightPane.isInsideZip) File(rightPane.activeZipPath ?: "").name else File(rightPane.currentPath).name.ifBlank { "Internal" }.let { if (rightPane.currentPath == vm.rootPath) "Internal" else it }
     val activeFolderName = if (activeSide == PaneSide.LEFT) leftLabel else rightLabel
 
-    val contextCallbacks = remember(vm) {
+    val contextCallbacks = remember(vm, activeSide) {
         EntryContextCallbacks(
             onOpen = { vm.smartOpen(it) },
+            onEditText = { activeDialog = CommanderDialog.TextEditor(it.path, it.name) },
             onBrowseZip = { vm.enterZip(activeSide, it.path, "") },
             onExtractHere = {
                 val destName = Formatters.stripArchiveExtension(it.name).ifBlank { "extracted" }
@@ -247,18 +258,27 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
             },
             onCompressZip = {
                 val targets = vm.getTargetEntries()
-                val defaultName = if (targets.size > 1) "archive.zip" else "${it.name.substringBeforeLast('.')}.zip"
+                val defaultName = if (targets.size > 1) "archive" else it.name.substringBeforeLast('.')
                 activeDialog = CommanderDialog.CreateZip(defaultName)
             },
             onCopyPath = { vm.copyPathToClipboard(it.path) },
             onCopy = { vm.copyToClipboard(ClipboardMode.COPY) },
             onCut = { vm.copyToClipboard(ClipboardMode.CUT) },
             onRename = { activeDialog = CommanderDialog.Rename(it.name) },
+            onBatchRename = {
+                val targets = vm.getTargetEntries()
+                val first = targets.firstOrNull()
+                if (first != null && targets.size > 1) {
+                    activeDialog = CommanderDialog.BatchRename(targets.size, first.name, first.isDirectory)
+                }
+            },
+            onRestore = { vm.restoreSelectedFromTrash(it) },
             onDelete = {
                 val targets = vm.getTargetEntries()
                 val count = targets.size.coerceAtLeast(1)
                 val first = targets.firstOrNull()?.name ?: it.name
-                activeDialog = CommanderDialog.DeleteConfirm(count, first)
+                val insideTrash = vm.isInsideTrash(vm.getActivePane().currentPath)
+                activeDialog = CommanderDialog.DeleteConfirm(count, first, insideTrash)
             },
             onPinToggle = { vm.togglePinPath(it.path) }
         )
@@ -284,8 +304,10 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                     ev.isCtrlPressed && ev.key == Key.V -> { vm.pasteClipboard(); true }
                     ev.isCtrlPressed && ev.key == Key.R -> { vm.refreshAll(); true }
                     ev.key == Key.F2 -> {
-                        vm.getTargetEntries().firstOrNull()?.let {
-                            activeDialog = CommanderDialog.Rename(it.name)
+                        val targets = vm.getTargetEntries()
+                        when {
+                            targets.size > 1 -> activeDialog = CommanderDialog.BatchRename(targets.size, targets.first().name, targets.first().isDirectory)
+                            targets.size == 1 -> activeDialog = CommanderDialog.Rename(targets.first().name)
                         }
                         true
                     }
@@ -296,7 +318,11 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                     ev.key == Key.Delete -> {
                         val targets = vm.getTargetEntries()
                         if (targets.isNotEmpty()) {
-                            activeDialog = CommanderDialog.DeleteConfirm(targets.size, targets.first().name)
+                            activeDialog = CommanderDialog.DeleteConfirm(
+                                targets.size,
+                                targets.first().name,
+                                vm.isInsideTrash(activePaneState.currentPath)
+                            )
                         }
                         true
                     }
@@ -440,8 +466,10 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 icon = Icons.Default.DriveFileRenameOutline,
                 enabled = !activePaneState.isInsideZip,
                 onClick = {
-                    vm.getTargetEntries().firstOrNull()?.let {
-                        activeDialog = CommanderDialog.Rename(it.name)
+                    val targets = vm.getTargetEntries()
+                    when {
+                        targets.size > 1 -> activeDialog = CommanderDialog.BatchRename(targets.size, targets.first().name, targets.first().isDirectory)
+                        targets.size == 1 -> activeDialog = CommanderDialog.Rename(targets.first().name)
                     }
                 }
             )
@@ -451,7 +479,11 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 onClick = {
                     val targets = vm.getTargetEntries()
                     if (targets.isNotEmpty()) {
-                        activeDialog = CommanderDialog.DeleteConfirm(targets.size, targets.first().name)
+                        activeDialog = CommanderDialog.DeleteConfirm(
+                            targets.size,
+                            targets.first().name,
+                            vm.isInsideTrash(activePaneState.currentPath)
+                        )
                     }
                 }
             )
@@ -771,10 +803,19 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                         contentDescription = "Clear search",
                         tint = CommanderColors.TextMuted,
                         modifier = Modifier
+                            .padding(end = 6.dp)
                             .size(14.dp)
                             .clickable { vm.setSearchQuery(activeSide, "") }
                     )
                 }
+                Icon(
+                    Icons.Default.AccountTree,
+                    contentDescription = "Search subfolders",
+                    tint = if (recursiveSearch) CommanderColors.AccentCyan else CommanderColors.TextMuted,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clickable { vm.toggleRecursiveSearch() }
+                )
             }
         }
         HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
@@ -824,6 +865,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                         showPaneLabel = true,
                         viewMode = viewMode,
                         pinnedPaths = pinnedPaths,
+                        isInsideTrash = vm.isInsideTrash(leftPane.currentPath),
                         contextCallbacks = contextCallbacks,
                         onActivate = { vm.setActivePane(PaneSide.LEFT) },
                         onUp = { vm.goUp(PaneSide.LEFT) },
@@ -845,6 +887,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                         showPaneLabel = true,
                         viewMode = viewMode,
                         pinnedPaths = pinnedPaths,
+                        isInsideTrash = vm.isInsideTrash(rightPane.currentPath),
                         contextCallbacks = contextCallbacks,
                         onActivate = { vm.setActivePane(PaneSide.RIGHT) },
                         onUp = { vm.goUp(PaneSide.RIGHT) },
@@ -869,6 +912,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                     showPaneLabel = false,
                     viewMode = viewMode,
                     pinnedPaths = pinnedPaths,
+                    isInsideTrash = vm.isInsideTrash(singlePane.currentPath),
                     contextCallbacks = contextCallbacks,
                     onActivate = { vm.setActivePane(singlePane.side) },
                     onUp = { vm.goUp(singlePane.side) },
@@ -923,7 +967,14 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                         folderName = activeFolderName,
                         folderItemCount = folderEntries.size,
                         folderTotalBytes = folderEntries.filterNot { it.isDirectory }.sumOf { it.sizeBytes },
+                        isInsideTrash = vm.isInsideTrash(activePaneState.currentPath),
+                        fileHashes = fileHashes,
+                        isComputingHash = isComputingHash,
                         onOpenExternal = { vm.smartOpen(it) },
+                        onEditText = { activeDialog = CommanderDialog.TextEditor(it.path, it.name) },
+                        onRestore = { vm.restoreSelectedFromTrash(it) },
+                        onComputeHash = { vm.computeHashesFor(it) },
+                        onCopyText = { label, value -> vm.copyTextToClipboard(label, value) },
                         onEnterZip = { vm.enterZip(activeSide, it.path, "") },
                         onExtractOpposite = {
                             vm.extractSelectedTo(toOpposite = dualPane)
@@ -1042,15 +1093,32 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 }
             )
         }
-        is CommanderDialog.CreateZip -> {
-            InputDialog(
-                title = "Compress to ZIP Archive",
-                placeholder = "archive-name.zip",
-                initialValue = dlg.defaultName,
-                confirmLabel = "Create ZIP",
+        is CommanderDialog.BatchRename -> {
+            BatchRenameDialog(
+                count = dlg.count,
+                sampleName = dlg.sampleName,
+                sampleIsDir = dlg.isDirectory,
                 onDismiss = { activeDialog = null },
-                onConfirm = {
-                    vm.compressSelected(it)
+                onConfirm = { prefix, suffix, findText, replaceText, addNum ->
+                    vm.batchRenameSelected(prefix, suffix, findText, replaceText, addNum)
+                    activeDialog = null
+                }
+            )
+        }
+        is CommanderDialog.TextEditor -> {
+            TextEditorDialog(
+                filePath = dlg.filePath,
+                fileName = dlg.fileName,
+                vm = vm,
+                onDismiss = { activeDialog = null }
+            )
+        }
+        is CommanderDialog.CreateZip -> {
+            CompressArchiveDialog(
+                defaultName = dlg.defaultName,
+                onDismiss = { activeDialog = null },
+                onConfirm = { name, isTarGz ->
+                    vm.compressSelectedAs(name, isTarGz)
                     activeDialog = null
                 }
             )
@@ -1062,20 +1130,35 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 title = { Text("Delete ${dlg.count} item(s)?", color = CommanderColors.TextPrimary) },
                 text = {
                     Text(
-                        if (dlg.count == 1) "Permanently delete \"${dlg.firstName}\"? This action cannot be undone."
-                        else "Permanently delete ${dlg.count} selected item(s)? This action cannot be undone.",
+                        when {
+                            dlg.insideTrash && dlg.count == 1 -> "Permanently delete \"${dlg.firstName}\" from Trash? This cannot be undone."
+                            dlg.insideTrash -> "Permanently delete ${dlg.count} item(s) from Trash? This cannot be undone."
+                            dlg.count == 1 -> "Move \"${dlg.firstName}\" to Trash, or delete it permanently?"
+                            else -> "Move ${dlg.count} selected item(s) to Trash, or delete permanently?"
+                        },
                         color = CommanderColors.TextSecondary,
                         fontSize = 13.sp
                     )
                 },
                 confirmButton = {
-                    Button(
-                        onClick = {
-                            vm.deleteSelected()
-                            activeDialog = null
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentRed)
-                    ) { Text("Delete", color = Color.White) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!dlg.insideTrash) {
+                            Button(
+                                onClick = {
+                                    vm.moveSelectedToTrash()
+                                    activeDialog = null
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentCyan)
+                            ) { Text("Move to Trash", color = CommanderColors.BgRoot) }
+                        }
+                        Button(
+                            onClick = {
+                                vm.deleteSelected()
+                                activeDialog = null
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentRed)
+                        ) { Text("Delete Forever", color = Color.White) }
+                    }
                 },
                 dismissButton = {
                     TextButton(onClick = { activeDialog = null }) {
@@ -1223,6 +1306,313 @@ private fun InputDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Cancel", color = CommanderColors.TextSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun CompressArchiveDialog(
+    defaultName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String, Boolean) -> Unit
+) {
+    var name by remember { mutableStateOf(defaultName.removeSuffix(".zip").removeSuffix(".tar.gz")) }
+    var isTarGz by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CommanderColors.BgCard,
+        title = { Text("Create Archive", color = CommanderColors.TextPrimary, fontSize = 16.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FormatChip("ZIP", selected = !isTarGz) { isTarGz = false }
+                    FormatChip("TAR.GZ", selected = isTarGz) { isTarGz = true }
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    placeholder = { Text("archive-name", color = CommanderColors.TextMuted) },
+                    suffix = { Text(if (isTarGz) ".tar.gz" else ".zip", color = CommanderColors.TextMuted, fontSize = 12.sp) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = CommanderColors.TextPrimary,
+                        unfocusedTextColor = CommanderColors.TextPrimary,
+                        focusedBorderColor = CommanderColors.AccentCyan,
+                        unfocusedBorderColor = CommanderColors.Border
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (name.isNotBlank()) onConfirm(name.trim(), isTarGz) },
+                colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentCyan)
+            ) { Text(if (isTarGz) "Create TAR.GZ" else "Create ZIP", color = CommanderColors.BgRoot) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = CommanderColors.TextSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun FormatChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (selected) CommanderColors.AccentCyan.copy(alpha = 0.2f) else CommanderColors.BgInput)
+            .border(
+                width = 1.dp,
+                color = if (selected) CommanderColors.AccentCyan else CommanderColors.Border,
+                shape = RoundedCornerShape(6.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) CommanderColors.AccentCyan else CommanderColors.TextSecondary,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+        )
+    }
+}
+
+@Composable
+private fun BatchRenameDialog(
+    count: Int,
+    sampleName: String,
+    sampleIsDir: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String, String, String, Boolean) -> Unit
+) {
+    var prefix by remember { mutableStateOf("") }
+    var suffix by remember { mutableStateOf("") }
+    var findText by remember { mutableStateOf("") }
+    var replaceText by remember { mutableStateOf("") }
+    var addNumbering by remember { mutableStateOf(true) }
+
+    val previewName = remember(prefix, suffix, findText, replaceText, addNumbering, sampleName) {
+        PowerFeatures.computeBatchRenameName(
+            originalName = sampleName,
+            isDirectory = sampleIsDir,
+            index = 0,
+            prefix = prefix,
+            suffix = suffix,
+            findText = findText,
+            replaceText = replaceText,
+            addNumbering = addNumbering
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CommanderColors.BgCard,
+        title = { Text("Batch Rename ($count items)", color = CommanderColors.TextPrimary, fontSize = 16.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = prefix,
+                    onValueChange = { prefix = it },
+                    singleLine = true,
+                    label = { Text("Prefix", color = CommanderColors.TextMuted, fontSize = 11.sp) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = CommanderColors.TextPrimary,
+                        unfocusedTextColor = CommanderColors.TextPrimary,
+                        focusedBorderColor = CommanderColors.AccentCyan,
+                        unfocusedBorderColor = CommanderColors.Border
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = suffix,
+                    onValueChange = { suffix = it },
+                    singleLine = true,
+                    label = { Text("Suffix (before extension)", color = CommanderColors.TextMuted, fontSize = 11.sp) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = CommanderColors.TextPrimary,
+                        unfocusedTextColor = CommanderColors.TextPrimary,
+                        focusedBorderColor = CommanderColors.AccentCyan,
+                        unfocusedBorderColor = CommanderColors.Border
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = findText,
+                        onValueChange = { findText = it },
+                        singleLine = true,
+                        label = { Text("Find", color = CommanderColors.TextMuted, fontSize = 11.sp) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = CommanderColors.TextPrimary,
+                            unfocusedTextColor = CommanderColors.TextPrimary,
+                            focusedBorderColor = CommanderColors.AccentCyan,
+                            unfocusedBorderColor = CommanderColors.Border
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = replaceText,
+                        onValueChange = { replaceText = it },
+                        singleLine = true,
+                        label = { Text("Replace", color = CommanderColors.TextMuted, fontSize = 11.sp) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = CommanderColors.TextPrimary,
+                            unfocusedTextColor = CommanderColors.TextPrimary,
+                            focusedBorderColor = CommanderColors.AccentCyan,
+                            unfocusedBorderColor = CommanderColors.Border
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = addNumbering,
+                        onCheckedChange = { addNumbering = it },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = CommanderColors.AccentCyan,
+                            uncheckedColor = CommanderColors.TextMuted,
+                            checkmarkColor = CommanderColors.BgRoot
+                        )
+                    )
+                    Text("Auto-number (_01, _02, ...)", color = CommanderColors.TextPrimary, fontSize = 12.sp)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(CommanderColors.BgInput)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "Preview: $previewName",
+                        color = CommanderColors.AccentCyan,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(prefix, suffix, findText, replaceText, addNumbering) },
+                colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentCyan)
+            ) { Text("Rename All", color = CommanderColors.BgRoot) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = CommanderColors.TextSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun TextEditorDialog(
+    filePath: String,
+    fileName: String,
+    vm: CommanderViewModel,
+    onDismiss: () -> Unit
+) {
+    var content by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    var truncated by remember { mutableStateOf(false) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(filePath) {
+        val res = vm.loadEditableText(filePath)
+        loading = false
+        res.onSuccess { (text, isTruncated) ->
+            content = text
+            truncated = isTruncated
+        }.onFailure { err ->
+            loadError = err.message ?: "Failed to read file"
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CommanderColors.BgCard,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = fileName,
+                    color = CommanderColors.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!loading && loadError == null) {
+                    Text(
+                        text = "${content.lines().size} lines · ${content.length} chars",
+                        color = CommanderColors.TextMuted,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+        },
+        text = {
+            when {
+                loading -> Text("Loading...", color = CommanderColors.TextSecondary, fontSize = 12.sp)
+                loadError != null -> Text(loadError!!, color = CommanderColors.AccentRed, fontSize = 12.sp)
+                else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (truncated) {
+                        Text(
+                            "File exceeds 256 KB — opened read-only to prevent data loss.",
+                            color = CommanderColors.AccentAmber,
+                            fontSize = 11.sp
+                        )
+                    }
+                    OutlinedTextField(
+                        value = content,
+                        onValueChange = { if (!truncated) content = it },
+                        readOnly = truncated,
+                        textStyle = TextStyle(
+                            color = CommanderColors.TextPrimary,
+                            fontSize = 11.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            lineHeight = 16.sp
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = CommanderColors.TextPrimary,
+                            unfocusedTextColor = CommanderColors.TextPrimary,
+                            focusedBorderColor = CommanderColors.AccentCyan,
+                            unfocusedBorderColor = CommanderColors.Border
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(300.dp)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (!truncated && !loading && loadError == null) {
+                Button(
+                    onClick = {
+                        vm.saveEditableText(filePath, content)
+                        onDismiss()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentCyan)
+                ) { Text("Save", color = CommanderColors.BgRoot) }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(if (truncated) "Close" else "Cancel", color = CommanderColors.TextSecondary)
             }
         }
     )

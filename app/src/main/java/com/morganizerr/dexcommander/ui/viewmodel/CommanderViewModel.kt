@@ -12,8 +12,10 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.morganizerr.dexcommander.core.CommanderPrefs
+import com.morganizerr.dexcommander.core.FileHashes
 import com.morganizerr.dexcommander.core.FileOperations
 import com.morganizerr.dexcommander.core.Formatters
+import com.morganizerr.dexcommander.core.PowerFeatures
 import com.morganizerr.dexcommander.model.ClipboardMode
 import com.morganizerr.dexcommander.model.ClipboardState
 import com.morganizerr.dexcommander.model.ExplorerTabItem
@@ -152,7 +154,20 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
     private val _hasStoragePermission = MutableStateFlow(false)
     val hasStoragePermission: StateFlow<Boolean> = _hasStoragePermission.asStateFlow()
 
+    private val _recursiveSearch = MutableStateFlow(false)
+    val recursiveSearch: StateFlow<Boolean> = _recursiveSearch.asStateFlow()
+
+    private val _fileHashes = MutableStateFlow<FileHashes?>(null)
+    val fileHashes: StateFlow<FileHashes?> = _fileHashes.asStateFlow()
+
+    private val _isComputingHash = MutableStateFlow(false)
+    val isComputingHash: StateFlow<Boolean> = _isComputingHash.asStateFlow()
+
     private var previewJob: Job? = null
+    private var searchJob: Job? = null
+    private var hashJob: Job? = null
+
+    fun isInsideTrash(path: String): Boolean = PowerFeatures.isInsideTrash(path, rootPath)
 
     fun setStoragePermission(granted: Boolean) {
         _hasStoragePermission.value = granted
@@ -168,7 +183,8 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             QuickBookmark("Documents", "$rootPath/Documents"),
             QuickBookmark("Pictures", "$rootPath/Pictures"),
             QuickBookmark("DCIM", "$rootPath/DCIM"),
-            QuickBookmark("Music", "$rootPath/Music")
+            QuickBookmark("Music", "$rootPath/Music"),
+            QuickBookmark("Trash", PowerFeatures.trashDir(rootPath).absolutePath)
         )
         val pinned = _pinnedPaths.value.sorted().map { path ->
             QuickBookmark(File(path).name.ifBlank { path }, path, isPinned = true)
@@ -291,9 +307,70 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         reloadPane(current.side)
     }
 
+    fun toggleRecursiveSearch() {
+        val next = !_recursiveSearch.value
+        _recursiveSearch.value = next
+        val pane = getActivePane()
+        if (!pane.isInsideZip && pane.searchQuery.isNotBlank()) {
+            if (next) {
+                runRecursiveSearch(pane.side, pane.searchQuery)
+            } else {
+                searchJob?.cancel()
+                reloadPane(pane.side)
+            }
+        }
+        notifyStatus(if (next) "Recursive subfolder search ON" else "Current folder search ON")
+    }
+
     fun setSearchQuery(side: PaneSide, query: String) {
         val flow = paneFlow(side)
-        flow.value = flow.value.copy(searchQuery = query, cursorIndex = 0)
+        val state = flow.value
+        flow.value = state.copy(searchQuery = query, cursorIndex = 0)
+        if (_recursiveSearch.value && !state.isInsideZip) {
+            if (query.isNotBlank()) {
+                runRecursiveSearch(side, query)
+            } else {
+                searchJob?.cancel()
+                reloadPane(side)
+            }
+        }
+    }
+
+    private fun runRecursiveSearch(side: PaneSide, query: String) {
+        val flow = paneFlow(side)
+        val state = flow.value
+        searchJob?.cancel()
+        flow.value = state.copy(isLoading = true, errorMessage = null)
+        searchJob = viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) {
+                PowerFeatures.searchRecursive(
+                    startDir = File(state.currentPath),
+                    query = query,
+                    showHidden = _showHidden.value
+                ).map { file ->
+                    val isDir = file.isDirectory
+                    FileEntry(
+                        name = file.name,
+                        path = file.absolutePath,
+                        isDirectory = isDir,
+                        sizeBytes = if (isDir) 0L else file.length(),
+                        lastModifiedMs = file.lastModified(),
+                        extension = Formatters.extensionOf(file.name, isDir),
+                        category = Formatters.categoryOf(file.name, isDir),
+                        isReadable = file.canRead(),
+                        isWritable = file.canWrite()
+                    )
+                }
+            }
+            flow.value = flow.value.copy(
+                entries = found,
+                selectedPaths = emptySet(),
+                cursorIndex = 0,
+                isLoading = false,
+                errorMessage = null
+            )
+            notifyStatus("${found.size} match(es) in subfolders")
+        }
     }
 
     fun refreshAll() {
@@ -368,6 +445,8 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             historyBack = updatedHistory,
             historyForward = emptyList()
         )
+        searchJob?.cancel()
+        _fileHashes.value = null
         _preview.value = PreviewState()
         syncActiveTab(path)
         if (side == PaneSide.LEFT) prefs.leftPath = path else prefs.rightPath = path
@@ -722,6 +801,39 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun batchRenameSelected(
+        prefix: String,
+        suffix: String,
+        findText: String,
+        replaceText: String,
+        addNumbering: Boolean
+    ) {
+        val pane = getActivePane()
+        if (pane.isInsideZip) return
+        val targets = getTargetEntries(pane.side)
+        if (targets.isEmpty()) return
+        runBatchOperation(title = "Batch renaming", total = targets.size) { onProgress ->
+            var renamed = 0
+            targets.forEachIndexed { i, entry ->
+                val newName = PowerFeatures.computeBatchRenameName(
+                    originalName = entry.name,
+                    isDirectory = entry.isDirectory,
+                    index = i,
+                    prefix = prefix,
+                    suffix = suffix,
+                    findText = findText,
+                    replaceText = replaceText,
+                    addNumbering = addNumbering
+                )
+                onProgress(newName, i + 1)
+                if (newName != entry.name && FileOperations.renameEntry(entry.path, newName).isSuccess) {
+                    renamed++
+                }
+            }
+            "$renamed item(s) renamed"
+        }
+    }
+
     fun renameSelected(newName: String) {
         val pane = getActivePane()
         if (pane.isInsideZip) return
@@ -736,6 +848,38 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             }.onFailure {
                 notifyStatus("Rename failed: ${it.message}")
             }
+        }
+    }
+
+    fun moveSelectedToTrash() {
+        val pane = getActivePane()
+        if (pane.isInsideZip) {
+            notifyStatus("Cannot move files inside a ZIP to Trash")
+            return
+        }
+        val targets = getTargetEntries(pane.side)
+        if (targets.isEmpty()) return
+        runBatchOperation(title = "Moving to Trash", total = targets.size) { onProgress ->
+            var moved = 0
+            targets.forEachIndexed { i, entry ->
+                onProgress(entry.name, i + 1)
+                if (PowerFeatures.moveToTrash(File(entry.path), rootPath).isSuccess) moved++
+            }
+            "$moved item(s) moved to Trash"
+        }
+    }
+
+    fun restoreSelectedFromTrash(explicitEntry: FileEntry? = null) {
+        val pane = getActivePane()
+        val targets = if (explicitEntry != null) listOf(explicitEntry) else getTargetEntries(pane.side)
+        if (targets.isEmpty()) return
+        runBatchOperation(title = "Restoring", total = targets.size) { onProgress ->
+            var restored = 0
+            targets.forEachIndexed { i, entry ->
+                onProgress(entry.name, i + 1)
+                if (PowerFeatures.restoreFromTrash(File(entry.path), rootPath).isSuccess) restored++
+            }
+            "$restored item(s) restored"
         }
     }
 
@@ -757,25 +901,79 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun compressSelected(archiveName: String) {
+    fun compressSelected(archiveName: String) = compressSelectedAs(archiveName, isTarGz = false)
+
+    fun compressSelectedAs(archiveName: String, isTarGz: Boolean) {
         val pane = getActivePane()
         if (pane.isInsideZip) return
         val targets = getTargetEntries(pane.side).map { File(it.path) }.filter { it.exists() }
         if (targets.isEmpty()) {
-            notifyStatus("Select files or folders to ZIP")
+            notifyStatus("Select files or folders to compress")
             return
         }
-        val cleanName = archiveName.trim().let {
-            if (it.lowercase().endsWith(".zip")) it else "$it.zip"
-        }
-        val outputZip = File(pane.currentPath, cleanName)
-        runBatchOperation(title = "Creating ZIP", total = targets.size) { _ ->
-            val res = FileOperations.createZip(targets, outputZip) { fileName, done, total ->
-                _operation.value = OperationStatus("Creating ZIP", fileName, done, total, true)
+        val ext = if (isTarGz) ".tar.gz" else ".zip"
+        val cleanBase = archiveName.trim()
+            .removeSuffix(".tar.gz")
+            .removeSuffix(".tgz")
+            .removeSuffix(".zip")
+            .ifBlank { "archive" }
+        val outputFile = File(pane.currentPath, "$cleanBase$ext")
+        val label = if (isTarGz) "Creating TAR.GZ" else "Creating ZIP"
+        runBatchOperation(title = label, total = targets.size) { _ ->
+            val res = if (isTarGz) {
+                PowerFeatures.createTarGz(targets, outputFile) { fileName, done, total ->
+                    _operation.value = OperationStatus(label, fileName, done, total, true)
+                }
+            } else {
+                FileOperations.createZip(targets, outputFile) { fileName, done, total ->
+                    _operation.value = OperationStatus(label, fileName, done, total, true)
+                }
             }
             res.getOrThrow()
-            "Archive created: ${outputZip.name}"
+            "Archive created: ${outputFile.name}"
         }
+    }
+
+    suspend fun loadEditableText(path: String): Result<Pair<String, Boolean>> =
+        withContext(Dispatchers.IO) { PowerFeatures.readEditableText(File(path)) }
+
+    fun saveEditableText(path: String, content: String) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                PowerFeatures.writeEditableText(File(path), content)
+            }
+            res.onSuccess {
+                notifyStatus("Saved: ${File(path).name}")
+                refreshAll()
+            }.onFailure { err ->
+                notifyStatus("Save failed: ${err.message}")
+            }
+        }
+    }
+
+    fun computeHashesFor(entry: FileEntry) {
+        if (entry.isDirectory || entry.isVirtualZipEntry) return
+        hashJob?.cancel()
+        _isComputingHash.value = true
+        _fileHashes.value = null
+        hashJob = viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                PowerFeatures.computeHashes(File(entry.path))
+            }
+            _isComputingHash.value = false
+            res.onSuccess { hashes ->
+                _fileHashes.value = hashes
+            }.onFailure { err ->
+                notifyStatus("Hash failed: ${err.message}")
+            }
+        }
+    }
+
+    fun copyTextToClipboard(label: String, value: String) {
+        val ctx = getApplication<Application>()
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, value))
+        notifyStatus("$label copied")
     }
 
     fun extractSelectedTo(toOpposite: Boolean) {
@@ -847,6 +1045,9 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         previewJob?.cancel()
+        hashJob?.cancel()
+        _fileHashes.value = null
+        _isComputingHash.value = false
         _preview.value = PreviewState(entry = entry, content = PreviewContent.Empty, isLoading = true)
         previewJob = viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) {

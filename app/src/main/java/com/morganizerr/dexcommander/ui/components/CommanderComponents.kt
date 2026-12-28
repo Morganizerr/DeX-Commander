@@ -37,8 +37,12 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
@@ -82,6 +86,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.morganizerr.dexcommander.core.FileHashes
 import com.morganizerr.dexcommander.core.FileOperations
 import com.morganizerr.dexcommander.core.Formatters
 import com.morganizerr.dexcommander.model.FileCategory
@@ -99,6 +104,7 @@ import java.io.File
 
 data class EntryContextCallbacks(
     val onOpen: (FileEntry) -> Unit,
+    val onEditText: (FileEntry) -> Unit,
     val onBrowseZip: (FileEntry) -> Unit,
     val onExtractHere: (FileEntry) -> Unit,
     val onCompressZip: (FileEntry) -> Unit,
@@ -106,6 +112,8 @@ data class EntryContextCallbacks(
     val onCopy: (FileEntry) -> Unit,
     val onCut: (FileEntry) -> Unit,
     val onRename: (FileEntry) -> Unit,
+    val onBatchRename: () -> Unit,
+    val onRestore: (FileEntry) -> Unit,
     val onDelete: (FileEntry) -> Unit,
     val onPinToggle: (FileEntry) -> Unit
 )
@@ -315,6 +323,7 @@ private fun sidebarIconFor(label: String, isPinned: Boolean): ImageVector {
         "Pictures" -> Icons.Default.Image
         "DCIM" -> Icons.Default.CameraAlt
         "Music" -> Icons.Default.MusicNote
+        "Trash" -> Icons.Default.DeleteOutline
         else -> Icons.Default.Folder
     }
 }
@@ -326,6 +335,7 @@ fun FilePanePanel(
     showPaneLabel: Boolean,
     viewMode: ViewMode,
     pinnedPaths: Set<String>,
+    isInsideTrash: Boolean = false,
     contextCallbacks: EntryContextCallbacks,
     onActivate: () -> Unit,
     onUp: () -> Unit,
@@ -487,6 +497,8 @@ fun FilePanePanel(
                                 isCursor = isCursor,
                                 isPinned = entry.path in pinnedPaths,
                                 isInsideZip = pane.isInsideZip,
+                                isInsideTrash = isInsideTrash,
+                                multiCount = pane.selectedPaths.size,
                                 contextCallbacks = contextCallbacks,
                                 onClick = { onEntryClick(entry, idx) },
                                 onDoubleClick = { onEntryDoubleClick(entry) },
@@ -515,6 +527,8 @@ fun FilePanePanel(
                                 showType = showType,
                                 isPinned = entry.path in pinnedPaths,
                                 isInsideZip = pane.isInsideZip,
+                                isInsideTrash = isInsideTrash,
+                                multiCount = pane.selectedPaths.size,
                                 contextCallbacks = contextCallbacks,
                                 onClick = { onEntryClick(entry, idx) },
                                 onDoubleClick = { onEntryDoubleClick(entry) },
@@ -537,12 +551,15 @@ private fun EntryContextMenu(
     entry: FileEntry,
     isPinned: Boolean,
     isInsideZip: Boolean,
+    isInsideTrash: Boolean,
+    multiCount: Int,
     callbacks: EntryContextCallbacks,
     onDismiss: () -> Unit
 ) {
     if (entry.category == FileCategory.PARENT) return
     val isArchive = !entry.isDirectory && Formatters.isSupportedArchive(entry.name) && !entry.isVirtualZipEntry
     val isZip = !entry.isDirectory && Formatters.isZipArchive(entry.name) && !entry.isVirtualZipEntry
+    val isText = !entry.isDirectory && Formatters.isTextPreviewable(entry.extension) && !entry.isVirtualZipEntry
 
     DropdownMenu(
         expanded = expanded,
@@ -559,6 +576,12 @@ private fun EntryContextMenu(
                     )
                 },
                 onClick = { onDismiss(); callbacks.onOpen(entry) }
+            )
+        }
+        if (isText) {
+            DropdownMenuItem(
+                text = { Text("Edit Text", color = CommanderColors.AccentCyan, fontSize = 13.sp) },
+                onClick = { onDismiss(); callbacks.onEditText(entry) }
             )
         }
         if (isZip) {
@@ -581,6 +604,12 @@ private fun EntryContextMenu(
         }
         if (!isInsideZip) {
             HorizontalDivider(color = CommanderColors.BorderSubtle)
+            if (isInsideTrash) {
+                DropdownMenuItem(
+                    text = { Text("Restore from Trash", color = CommanderColors.AccentGreen, fontSize = 13.sp) },
+                    onClick = { onDismiss(); callbacks.onRestore(entry) }
+                )
+            }
             DropdownMenuItem(
                 text = { Text("Copy", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
                 onClick = { onDismiss(); callbacks.onCopy(entry) }
@@ -590,13 +619,20 @@ private fun EntryContextMenu(
                 onClick = { onDismiss(); callbacks.onCut(entry) }
             )
             DropdownMenuItem(
-                text = { Text("Compress to ZIP", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                text = { Text("Compress Archive", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
                 onClick = { onDismiss(); callbacks.onCompressZip(entry) }
             )
-            DropdownMenuItem(
-                text = { Text("Rename", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
-                onClick = { onDismiss(); callbacks.onRename(entry) }
-            )
+            if (multiCount > 1) {
+                DropdownMenuItem(
+                    text = { Text("Batch Rename ($multiCount)", color = CommanderColors.AccentAmber, fontSize = 13.sp) },
+                    onClick = { onDismiss(); callbacks.onBatchRename() }
+                )
+            } else {
+                DropdownMenuItem(
+                    text = { Text("Rename", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                    onClick = { onDismiss(); callbacks.onRename(entry) }
+                )
+            }
             if (entry.isDirectory) {
                 DropdownMenuItem(
                     text = {
@@ -676,6 +712,8 @@ private fun FileRow(
     showType: Boolean,
     isPinned: Boolean,
     isInsideZip: Boolean,
+    isInsideTrash: Boolean,
+    multiCount: Int,
     contextCallbacks: EntryContextCallbacks,
     onClick: () -> Unit,
     onDoubleClick: () -> Unit,
@@ -810,6 +848,8 @@ private fun FileRow(
             entry = entry,
             isPinned = isPinned,
             isInsideZip = isInsideZip,
+            isInsideTrash = isInsideTrash,
+            multiCount = multiCount,
             callbacks = contextCallbacks,
             onDismiss = { menuExpanded = false }
         )
@@ -824,6 +864,8 @@ private fun FileGridItem(
     isCursor: Boolean,
     isPinned: Boolean,
     isInsideZip: Boolean,
+    isInsideTrash: Boolean,
+    multiCount: Int,
     contextCallbacks: EntryContextCallbacks,
     onClick: () -> Unit,
     onDoubleClick: () -> Unit,
@@ -940,6 +982,8 @@ private fun FileGridItem(
             entry = entry,
             isPinned = isPinned,
             isInsideZip = isInsideZip,
+            isInsideTrash = isInsideTrash,
+            multiCount = multiCount,
             callbacks = contextCallbacks,
             onDismiss = { menuExpanded = false }
         )
@@ -965,7 +1009,14 @@ fun PreviewInspectorPanel(
     folderName: String,
     folderItemCount: Int,
     folderTotalBytes: Long,
+    isInsideTrash: Boolean,
+    fileHashes: FileHashes?,
+    isComputingHash: Boolean,
     onOpenExternal: (FileEntry) -> Unit,
+    onEditText: (FileEntry) -> Unit,
+    onRestore: (FileEntry) -> Unit,
+    onComputeHash: (FileEntry) -> Unit,
+    onCopyText: (String, String) -> Unit,
     onEnterZip: (FileEntry) -> Unit,
     onExtractOpposite: (FileEntry) -> Unit,
     onCopyPath: (FileEntry) -> Unit,
@@ -1086,6 +1137,7 @@ fun PreviewInspectorPanel(
         val isApk = entry.category == FileCategory.APK && !entry.isVirtualZipEntry
         val isArchive = !entry.isDirectory && Formatters.isSupportedArchive(entry.name) && !entry.isVirtualZipEntry
         val isZip = !entry.isDirectory && Formatters.isZipArchive(entry.name) && !entry.isVirtualZipEntry
+        val isTextEditable = !entry.isDirectory && Formatters.isTextPreviewable(entry.extension) && !entry.isVirtualZipEntry
 
         if (canOpen || isArchive) {
             Spacer(Modifier.height(10.dp))
@@ -1156,6 +1208,44 @@ fun PreviewInspectorPanel(
             }
         }
 
+        if (isInsideTrash && !entry.isVirtualZipEntry) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(CommanderColors.AccentGreen.copy(alpha = 0.16f))
+                    .border(1.dp, CommanderColors.AccentGreen.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                    .clickable { onRestore(entry) },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.RestoreFromTrash, contentDescription = null, tint = CommanderColors.AccentGreen, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Restore", color = CommanderColors.AccentGreen, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        if (isTextEditable) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(CommanderColors.BgInput)
+                    .border(1.dp, CommanderColors.AccentCyan.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                    .clickable { onEditText(entry) },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.Edit, contentDescription = null, tint = CommanderColors.AccentCyan, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Edit Text", color = CommanderColors.AccentCyan, fontSize = 12.sp, maxLines = 1)
+            }
+        }
+
         if (!entry.isVirtualZipEntry) {
             Spacer(Modifier.height(8.dp))
             Row(
@@ -1182,6 +1272,70 @@ fun PreviewInspectorPanel(
                     fontSize = 12.sp,
                     maxLines = 1
                 )
+            }
+        }
+
+        if (!entry.isDirectory && !entry.isVirtualZipEntry) {
+            Spacer(Modifier.height(8.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(CommanderColors.BgInput)
+                    .border(1.dp, CommanderColors.BorderSubtle, RoundedCornerShape(8.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (fileHashes == null && !isComputingHash) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onComputeHash(entry) },
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Fingerprint, contentDescription = null, tint = CommanderColors.TextSecondary, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Compute Hash (MD5 / SHA-256)", color = CommanderColors.TextSecondary, fontSize = 11.5.sp, maxLines = 1)
+                    }
+                } else if (isComputingHash) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(color = CommanderColors.AccentCyan, modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Hashing file...", color = CommanderColors.TextMuted, fontSize = 11.sp)
+                    }
+                } else if (fileHashes != null) {
+                    Text(
+                        text = "MD5 (tap to copy)",
+                        color = CommanderColors.TextMuted,
+                        fontSize = 10.sp
+                    )
+                    Text(
+                        text = fileHashes.md5,
+                        color = CommanderColors.AccentCyan,
+                        fontSize = 9.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 2,
+                        modifier = Modifier.clickable { onCopyText("MD5", fileHashes.md5) }
+                    )
+                    Text(
+                        text = "SHA-256 (tap to copy)",
+                        color = CommanderColors.TextMuted,
+                        fontSize = 10.sp
+                    )
+                    Text(
+                        text = fileHashes.sha256,
+                        color = CommanderColors.AccentGreen,
+                        fontSize = 9.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 3,
+                        modifier = Modifier.clickable { onCopyText("SHA-256", fileHashes.sha256) }
+                    )
+                }
             }
         }
 
