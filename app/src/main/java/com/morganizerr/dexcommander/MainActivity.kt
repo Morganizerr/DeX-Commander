@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -91,6 +92,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -153,7 +155,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun CommanderRootScreen(vm: CommanderViewModel) {
     val context = LocalContext.current
-    val hasPermission by vm.hasStoragePermission.collectAsState()
     val leftPane by vm.leftPane.collectAsState()
     val rightPane by vm.rightPane.collectAsState()
     val activeSide by vm.activeSide.collectAsState()
@@ -186,27 +187,23 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         }
         vm.setStoragePermission(granted)
-    }
-
-    if (!hasPermission) {
-        PermissionGateScreen(
-            onGrantClick = {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (!granted) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching {
                     val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
                         data = Uri.parse("package:${context.packageName}")
                     }
                     context.startActivity(intent)
-                } else {
-                    legacyPermLauncher.launch(
-                        arrayOf(
-                            Manifest.permission.READ_EXTERNAL_STORAGE,
-                            Manifest.permission.WRITE_EXTERNAL_STORAGE
-                        )
-                    )
                 }
+            } else {
+                legacyPermLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.READ_EXTERNAL_STORAGE,
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    )
+                )
             }
-        )
-        return
+        }
     }
 
     val bookmarks = remember(pinnedPaths) { vm.getQuickBookmarks() }
@@ -266,17 +263,16 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
             // App identity
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(end = 16.dp, bottom = 9.dp)
+                modifier = Modifier.padding(end = 16.dp, bottom = 8.dp)
             ) {
-                Icon(
-                    Icons.Default.FolderOpen,
-                    contentDescription = null,
-                    tint = CommanderColors.AccentCyan,
-                    modifier = Modifier.size(18.dp)
+                Image(
+                    painter = painterResource(id = R.drawable.dx_archiver_logo),
+                    contentDescription = "Dx Archiver",
+                    modifier = Modifier.size(20.dp).clip(RoundedCornerShape(4.dp))
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "DeX Commander",
+                    "Dx Archiver",
                     color = CommanderColors.TextPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
@@ -1065,50 +1061,4 @@ private fun InputDialog(
             }
         }
     )
-}
-
-@Composable
-private fun PermissionGateScreen(onGrantClick: () -> Unit) {
-    Box(
-        modifier = Modifier.fillMaxSize().background(CommanderColors.BgRoot),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            modifier = Modifier
-                .width(420.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(CommanderColors.BgPane)
-                .border(1.dp, CommanderColors.Border, RoundedCornerShape(12.dp))
-                .padding(28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(
-                Icons.Default.FolderOpen,
-                contentDescription = null,
-                tint = CommanderColors.AccentCyan,
-                modifier = Modifier.size(44.dp)
-            )
-            Spacer(Modifier.height(14.dp))
-            Text(
-                "DeX Commander",
-                color = CommanderColors.TextPrimary,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "Windows 11-style File & Archive Manager for Samsung DeX.",
-                color = CommanderColors.TextSecondary,
-                fontSize = 13.sp
-            )
-            Spacer(Modifier.height(20.dp))
-            Button(
-                onClick = onGrantClick,
-                colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentCyan),
-                shape = RoundedCornerShape(6.dp)
-            ) {
-                Text("Grant Storage Access", color = CommanderColors.BgRoot, fontWeight = FontWeight.SemiBold)
-            }
-        }
-    }
 }
