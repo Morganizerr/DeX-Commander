@@ -6,9 +6,9 @@ enum class PaneSide { LEFT, RIGHT }
 
 enum class SortField(val label: String) {
     NAME("Name"),
-    SIZE("Size"),
-    DATE("Date"),
-    TYPE("Type")
+    DATE("Date modified"),
+    TYPE("Type"),
+    SIZE("Size")
 }
 
 enum class FileCategory {
@@ -55,7 +55,8 @@ data class PaneState(
     val sortAscending: Boolean = true,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
-    val historyBack: List<String> = emptyList()
+    val historyBack: List<String> = emptyList(),
+    val historyForward: List<String> = emptyList()
 ) {
     val isInsideZip: Boolean get() = activeZipPath != null
 

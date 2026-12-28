@@ -15,12 +15,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,29 +31,41 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Preview
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Unarchive
-import androidx.compose.material.icons.filled.ViewColumn
+import androidx.compose.material.icons.filled.VerticalSplit
+import androidx.compose.material.icons.filled.ViewSidebar
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -69,6 +83,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -76,7 +91,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,14 +99,18 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.morganizerr.dexcommander.core.Formatters
 import com.morganizerr.dexcommander.model.ClipboardMode
+import com.morganizerr.dexcommander.model.FileCategory
 import com.morganizerr.dexcommander.model.PaneSide
+import com.morganizerr.dexcommander.model.SortField
+import com.morganizerr.dexcommander.ui.components.CommandBarButton
 import com.morganizerr.dexcommander.ui.components.FilePanePanel
 import com.morganizerr.dexcommander.ui.components.OperationProgressBar
 import com.morganizerr.dexcommander.ui.components.PreviewInspectorPanel
-import com.morganizerr.dexcommander.ui.components.RibbonButton
+import com.morganizerr.dexcommander.ui.components.SidebarNavigationPane
 import com.morganizerr.dexcommander.ui.theme.CommanderColors
 import com.morganizerr.dexcommander.ui.theme.DeXCommanderTheme
 import com.morganizerr.dexcommander.ui.viewmodel.CommanderViewModel
+import java.io.File
 
 private sealed class CommanderDialog {
     data object NewFolder : CommanderDialog()
@@ -148,6 +167,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
     val statusBanner by vm.statusBanner.collectAsState()
 
     var activeDialog by remember { mutableStateOf<CommanderDialog?>(null) }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
 
     val legacyPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -189,6 +209,9 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
 
     val bookmarks = remember(pinnedPaths) { vm.getQuickBookmarks() }
     val activePaneState = if (activeSide == PaneSide.LEFT) leftPane else rightPane
+    val leftLabel = if (leftPane.isInsideZip) File(leftPane.activeZipPath ?: "").name else File(leftPane.currentPath).name.ifBlank { "Internal" }.let { if (leftPane.currentPath == vm.rootPath) "Internal" else it }
+    val rightLabel = if (rightPane.isInsideZip) File(rightPane.activeZipPath ?: "").name else File(rightPane.currentPath).name.ifBlank { "Internal" }.let { if (rightPane.currentPath == vm.rootPath) "Internal" else it }
+    val activeFolderName = if (activeSide == PaneSide.LEFT) leftLabel else rightLabel
 
     Column(
         modifier = Modifier
@@ -228,20 +251,20 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 }
             }
     ) {
-        // Top Command Ribbon (Windows Explorer / Total Commander style)
+        // 1. Windows 11 Title & Tab Strip
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(CommanderColors.BgRibbon)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .height(40.dp)
+                .background(CommanderColors.BgTitleBar)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // App Badge
+            // App identity
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(end = 6.dp)
+                modifier = Modifier.padding(end = 16.dp, bottom = 9.dp)
             ) {
                 Icon(
                     Icons.Default.FolderOpen,
@@ -249,64 +272,83 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                     tint = CommanderColors.AccentCyan,
                     modifier = Modifier.size(18.dp)
                 )
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(8.dp))
                 Text(
                     "DeX Commander",
                     color = CommanderColors.TextPrimary,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.SemiBold
                 )
             }
 
-            RibbonButton(
-                icon = Icons.Default.CreateNewFolder,
-                label = "New Folder",
-                shortcut = "F7",
+            // Tab 1 (Left Pane)
+            ExplorerTab(
+                title = leftLabel,
+                selected = activeSide == PaneSide.LEFT,
+                onClick = { vm.setActivePane(PaneSide.LEFT) }
+            )
+
+            // Tab 2 (Right Pane)
+            ExplorerTab(
+                title = rightLabel,
+                selected = activeSide == PaneSide.RIGHT,
+                onClick = { vm.setActivePane(PaneSide.RIGHT) }
+            )
+
+            // "+" button toggles Dual Pane
+            IconButton(
+                onClick = { vm.toggleDualPane() },
+                modifier = Modifier.padding(bottom = 2.dp).size(30.dp)
+            ) {
+                Icon(
+                    Icons.Default.Add,
+                    contentDescription = "Dual Pane",
+                    tint = CommanderColors.TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        // 2. Simplified Windows 11 Command Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .background(CommanderColors.BgRibbon)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            CommandBarButton(
+                icon = Icons.Default.AddCircleOutline,
+                label = "New",
+                tint = CommanderColors.TextPrimary,
+                trailingIcon = Icons.Default.KeyboardArrowDown,
                 enabled = !activePaneState.isInsideZip,
                 onClick = { activeDialog = CommanderDialog.NewFolder }
             )
-            RibbonButton(
-                icon = Icons.Default.ContentCopy,
-                label = "Copy",
-                shortcut = "C",
-                enabled = !activePaneState.isInsideZip,
-                onClick = { vm.copyToClipboard(ClipboardMode.COPY) }
-            )
-            RibbonButton(
+
+            ToolbarDivider()
+
+            CommandBarButton(
                 icon = Icons.Default.ContentCut,
-                label = "Cut",
-                shortcut = "X",
                 enabled = !activePaneState.isInsideZip,
                 onClick = { vm.copyToClipboard(ClipboardMode.CUT) }
             )
-            RibbonButton(
+            CommandBarButton(
+                icon = Icons.Default.ContentCopy,
+                enabled = !activePaneState.isInsideZip,
+                onClick = { vm.copyToClipboard(ClipboardMode.COPY) }
+            )
+            CommandBarButton(
                 icon = Icons.Default.ContentPaste,
-                label = "Paste",
-                shortcut = "V",
-                active = clipboard != null,
+                tint = if (clipboard != null) CommanderColors.AccentCyan else CommanderColors.TextPrimary,
                 enabled = clipboard != null && !activePaneState.isInsideZip,
                 onClick = { vm.pasteClipboard() }
             )
-            RibbonButton(
-                icon = Icons.Default.DriveFileMove,
-                label = if (activeSide == PaneSide.LEFT) "Copy →" else "← Copy",
-                shortcut = "F5",
-                tint = CommanderColors.AccentCyan,
-                enabled = dualPane,
-                onClick = { vm.copyOrMoveToOpposite(isMove = false) }
-            )
-            RibbonButton(
-                icon = Icons.Default.DriveFileMove,
-                label = if (activeSide == PaneSide.LEFT) "Move →" else "← Move",
-                shortcut = "F6",
-                tint = CommanderColors.AccentAmber,
-                enabled = dualPane && !activePaneState.isInsideZip,
-                onClick = { vm.copyOrMoveToOpposite(isMove = true) }
-            )
-            RibbonButton(
+            CommandBarButton(
                 icon = Icons.Default.DriveFileRenameOutline,
-                label = "Rename",
-                shortcut = "F2",
                 enabled = !activePaneState.isInsideZip,
                 onClick = {
                     vm.getTargetEntries().firstOrNull()?.let {
@@ -314,11 +356,8 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                     }
                 }
             )
-            RibbonButton(
+            CommandBarButton(
                 icon = Icons.Default.Delete,
-                label = "Delete",
-                shortcut = "Del",
-                tint = CommanderColors.AccentRed,
                 enabled = !activePaneState.isInsideZip,
                 onClick = {
                     val targets = vm.getTargetEntries()
@@ -327,10 +366,13 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                     }
                 }
             )
-            RibbonButton(
+
+            ToolbarDivider()
+
+            CommandBarButton(
                 icon = Icons.Default.Archive,
                 label = "ZIP",
-                tint = CommanderColors.AccentAmber,
+                tint = CommanderColors.TextPrimary,
                 enabled = !activePaneState.isInsideZip,
                 onClick = {
                     val targets = vm.getTargetEntries()
@@ -338,113 +380,358 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                     if (targets.isNotEmpty()) activeDialog = CommanderDialog.CreateZip(defaultName)
                 }
             )
-            RibbonButton(
+            CommandBarButton(
                 icon = Icons.Default.Unarchive,
                 label = "Extract",
                 tint = CommanderColors.AccentGreen,
                 onClick = {
                     val zipName = if (activePaneState.isInsideZip) {
-                        java.io.File(activePaneState.activeZipPath ?: "").name
+                        File(activePaneState.activeZipPath ?: "").name
                     } else {
                         vm.getTargetEntries().firstOrNull { Formatters.isZipArchive(it.name) }?.name
                     }
                     if (zipName != null) activeDialog = CommanderDialog.ExtractZip(zipName)
                 }
             )
-            RibbonButton(
-                icon = Icons.Default.SelectAll,
-                label = "All",
-                onClick = { vm.selectAll() }
-            )
-            RibbonButton(
-                icon = Icons.Default.PushPin,
-                label = "Pin",
-                active = !activePaneState.isInsideZip && activePaneState.currentPath in pinnedPaths,
-                onClick = { vm.togglePinCurrentFolder() }
-            )
-            RibbonButton(
-                icon = if (showHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                label = "Hidden",
-                active = showHidden,
-                onClick = { vm.toggleShowHidden() }
-            )
-            RibbonButton(
-                icon = Icons.Default.ViewColumn,
-                label = "Dual",
+
+            ToolbarDivider()
+
+            Box {
+                CommandBarButton(
+                    icon = Icons.Default.SwapVert,
+                    label = "Sort",
+                    trailingIcon = Icons.Default.KeyboardArrowDown,
+                    onClick = { sortMenuExpanded = true }
+                )
+                DropdownMenu(
+                    expanded = sortMenuExpanded,
+                    onDismissRequest = { sortMenuExpanded = false },
+                    modifier = Modifier.background(CommanderColors.BgCard)
+                ) {
+                    SortField.entries.forEach { field ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    field.label + if (activePaneState.sortField == field) {
+                                        if (activePaneState.sortAscending) "  ▲" else "  ▼"
+                                    } else "",
+                                    color = if (activePaneState.sortField == field) CommanderColors.AccentCyan else CommanderColors.TextPrimary,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                vm.setSort(field)
+                                sortMenuExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+
+            ToolbarDivider()
+
+            CommandBarButton(
+                icon = Icons.Default.VerticalSplit,
+                label = "Dual Pane",
                 active = dualPane,
                 onClick = { vm.toggleDualPane() }
             )
-            RibbonButton(
-                icon = Icons.Default.Preview,
-                label = "Preview",
-                shortcut = "F3",
+            CommandBarButton(
+                icon = Icons.Default.ViewSidebar,
+                label = "Details",
                 active = showPreview,
                 onClick = { vm.togglePreview() }
             )
-            RibbonButton(
-                icon = Icons.Default.Refresh,
-                label = "Refresh",
-                onClick = { vm.refreshAll() }
+
+            ToolbarDivider()
+
+            CommandBarButton(
+                icon = Icons.Default.PushPin,
+                tint = if (!activePaneState.isInsideZip && activePaneState.currentPath in pinnedPaths) CommanderColors.AccentAmber else CommanderColors.TextSecondary,
+                active = !activePaneState.isInsideZip && activePaneState.currentPath in pinnedPaths,
+                onClick = { vm.togglePinCurrentFolder() }
+            )
+            CommandBarButton(
+                icon = if (showHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                tint = if (showHidden) CommanderColors.AccentCyan else CommanderColors.TextSecondary,
+                active = showHidden,
+                onClick = { vm.toggleShowHidden() }
             )
         }
-        HorizontalDivider(color = CommanderColors.Border, thickness = 1.dp)
+        HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
+
+        // 3. Navigation, Breadcrumb Address Bar & Search Box
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .background(CommanderColors.BgAddressBar)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            val canBack = activePaneState.historyBack.isNotEmpty() || activePaneState.isInsideZip
+            val canForward = activePaneState.historyForward.isNotEmpty() && !activePaneState.isInsideZip
+
+            IconButton(
+                onClick = { vm.navigateBack(activeSide) },
+                enabled = canBack,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = if (canBack) CommanderColors.TextPrimary else CommanderColors.TextMuted.copy(alpha = 0.5f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(
+                onClick = { vm.navigateForward(activeSide) },
+                enabled = canForward,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = "Forward",
+                    tint = if (canForward) CommanderColors.TextPrimary else CommanderColors.TextMuted.copy(alpha = 0.5f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(
+                onClick = { vm.goUp(activeSide) },
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    Icons.Default.ArrowUpward,
+                    contentDescription = "Up",
+                    tint = CommanderColors.TextPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(
+                onClick = { vm.refreshAll() },
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    Icons.Default.Refresh,
+                    contentDescription = "Refresh",
+                    tint = CommanderColors.TextPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Spacer(Modifier.width(4.dp))
+
+            // Rounded breadcrumb address bar
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(CommanderColors.BgInput)
+                    .border(
+                        width = 1.dp,
+                        color = if (activePaneState.isInsideZip) CommanderColors.AccentAmber.copy(alpha = 0.7f) else CommanderColors.Border,
+                        shape = RoundedCornerShape(6.dp)
+                    )
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (activePaneState.isInsideZip) Icons.Default.Archive else Icons.Default.Folder,
+                    contentDescription = null,
+                    tint = if (activePaneState.isInsideZip) CommanderColors.AccentAmber else CommanderColors.AccentCyan,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+
+                if (activePaneState.isInsideZip) {
+                    Text(
+                        text = "${File(activePaneState.activeZipPath ?: "").name}${if (activePaneState.zipSubPath.isNotEmpty()) "  ›  ${activePaneState.zipSubPath}" else ""}",
+                        color = CommanderColors.AccentAmber,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                } else {
+                    val rel = activePaneState.currentPath.removePrefix(vm.rootPath)
+                    val crumbs = if (activePaneState.currentPath.startsWith(vm.rootPath)) {
+                        listOf("Internal" to vm.rootPath) + rel.split('/')
+                            .filter { it.isNotEmpty() }
+                            .runningFold("" to vm.rootPath) { acc, seg ->
+                                seg to "${acc.second}/$seg"
+                            }
+                            .drop(1)
+                    } else {
+                        val parts = activePaneState.currentPath.split('/').filter { it.isNotEmpty() }
+                        parts.runningFold("" to "") { acc, seg -> seg to "${acc.second}/$seg" }.drop(1)
+                    }
+
+                    crumbs.forEachIndexed { idx, (label, path) ->
+                        if (idx > 0) {
+                            Icon(
+                                Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = CommanderColors.TextMuted,
+                                modifier = Modifier.padding(horizontal = 3.dp).size(14.dp)
+                            )
+                        }
+                        Text(
+                            text = label,
+                            color = if (idx == crumbs.lastIndex) CommanderColors.TextPrimary else CommanderColors.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (idx == crumbs.lastIndex) FontWeight.Medium else FontWeight.Normal,
+                            maxLines = 1,
+                            modifier = Modifier.clickable { vm.navigateTo(activeSide, path) }
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.width(6.dp))
+
+            // Rounded Search box
+            Row(
+                modifier = Modifier
+                    .width(210.dp)
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(CommanderColors.BgInput)
+                    .border(1.dp, CommanderColors.Border, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = "Search",
+                    tint = CommanderColors.TextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                BasicTextField(
+                    value = activePaneState.searchQuery,
+                    onValueChange = { vm.setSearchQuery(activeSide, it) },
+                    singleLine = true,
+                    textStyle = TextStyle(color = CommanderColors.TextPrimary, fontSize = 12.sp),
+                    cursorBrush = SolidColor(CommanderColors.AccentCyan),
+                    decorationBox = { inner ->
+                        if (activePaneState.searchQuery.isEmpty()) {
+                            Text(
+                                "Search $activeFolderName",
+                                color = CommanderColors.TextMuted,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        inner()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                if (activePaneState.searchQuery.isNotEmpty()) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "Clear search",
+                        tint = CommanderColors.TextMuted,
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clickable { vm.setSearchQuery(activeSide, "") }
+                    )
+                }
+            }
+        }
+        HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
 
         // Progress bar when file op active
         operation?.let { op ->
             OperationProgressBar(op.title, op.currentFile, op.done, op.total)
         }
 
-        // Main workspace: Left Pane | Right Pane | Preview Inspector
+        // 4. Main Workspace: Sidebar | File List (1 or 2 Panes) | Details Panel
         Row(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilePanePanel(
-                pane = leftPane,
-                isActive = activeSide == PaneSide.LEFT,
+            SidebarNavigationPane(
                 bookmarks = bookmarks,
-                pinnedPaths = pinnedPaths,
-                onActivate = { vm.setActivePane(PaneSide.LEFT) },
-                onNavigate = { vm.navigateTo(PaneSide.LEFT, it) },
-                onBack = { vm.navigateBack(PaneSide.LEFT) },
-                onUp = { vm.goUp(PaneSide.LEFT) },
-                onSearchChange = { vm.setSearchQuery(PaneSide.LEFT, it) },
-                onSortClick = {
-                    vm.setActivePane(PaneSide.LEFT)
-                    vm.setSort(it)
-                },
-                onEntryClick = { entry, idx -> vm.onEntryClicked(PaneSide.LEFT, entry, idx) },
-                onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(PaneSide.LEFT, entry) },
-                onToggleSelect = { entry, idx -> vm.toggleSelectEntry(PaneSide.LEFT, entry, idx) },
-                modifier = Modifier.weight(1f)
+                currentPath = activePaneState.currentPath,
+                isInsideZip = activePaneState.isInsideZip,
+                onNavigate = { vm.navigateTo(activeSide, it) },
+                modifier = Modifier.width(172.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(CommanderColors.BorderSubtle)
             )
 
+            // Center file area
             if (dualPane) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(CommanderColors.BgRoot)
+                        .padding(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilePanePanel(
+                        pane = leftPane,
+                        isActive = activeSide == PaneSide.LEFT,
+                        showPaneLabel = true,
+                        onActivate = { vm.setActivePane(PaneSide.LEFT) },
+                        onUp = { vm.goUp(PaneSide.LEFT) },
+                        onSortClick = {
+                            vm.setActivePane(PaneSide.LEFT)
+                            vm.setSort(it)
+                        },
+                        onEntryClick = { entry, idx -> vm.onEntryClicked(PaneSide.LEFT, entry, idx) },
+                        onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(PaneSide.LEFT, entry) },
+                        onToggleSelect = { entry, idx -> vm.toggleSelectEntry(PaneSide.LEFT, entry, idx) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilePanePanel(
+                        pane = rightPane,
+                        isActive = activeSide == PaneSide.RIGHT,
+                        showPaneLabel = true,
+                        onActivate = { vm.setActivePane(PaneSide.RIGHT) },
+                        onUp = { vm.goUp(PaneSide.RIGHT) },
+                        onSortClick = {
+                            vm.setActivePane(PaneSide.RIGHT)
+                            vm.setSort(it)
+                        },
+                        onEntryClick = { entry, idx -> vm.onEntryClicked(PaneSide.RIGHT, entry, idx) },
+                        onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(PaneSide.RIGHT, entry) },
+                        onToggleSelect = { entry, idx -> vm.toggleSelectEntry(PaneSide.RIGHT, entry, idx) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            } else {
+                val singlePane = if (activeSide == PaneSide.LEFT) leftPane else rightPane
                 FilePanePanel(
-                    pane = rightPane,
-                    isActive = activeSide == PaneSide.RIGHT,
-                    bookmarks = bookmarks,
-                    pinnedPaths = pinnedPaths,
-                    onActivate = { vm.setActivePane(PaneSide.RIGHT) },
-                    onNavigate = { vm.navigateTo(PaneSide.RIGHT, it) },
-                    onBack = { vm.navigateBack(PaneSide.RIGHT) },
-                    onUp = { vm.goUp(PaneSide.RIGHT) },
-                    onSearchChange = { vm.setSearchQuery(PaneSide.RIGHT, it) },
-                    onSortClick = {
-                        vm.setActivePane(PaneSide.RIGHT)
-                        vm.setSort(it)
-                    },
-                    onEntryClick = { entry, idx -> vm.onEntryClicked(PaneSide.RIGHT, entry, idx) },
-                    onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(PaneSide.RIGHT, entry) },
-                    onToggleSelect = { entry, idx -> vm.toggleSelectEntry(PaneSide.RIGHT, entry, idx) },
+                    pane = singlePane,
+                    isActive = true,
+                    showPaneLabel = false,
+                    onActivate = { vm.setActivePane(singlePane.side) },
+                    onUp = { vm.goUp(singlePane.side) },
+                    onSortClick = { vm.setSort(it) },
+                    onEntryClick = { entry, idx -> vm.onEntryClicked(singlePane.side, entry, idx) },
+                    onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(singlePane.side, entry) },
+                    onToggleSelect = { entry, idx -> vm.toggleSelectEntry(singlePane.side, entry, idx) },
                     modifier = Modifier.weight(1f)
                 )
             }
 
             if (showPreview) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(CommanderColors.BorderSubtle)
+                )
                 PreviewInspectorPanel(
                     preview = preview,
                     onOpenExternal = { vm.openExternally(it) },
@@ -452,55 +739,73 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                     onExtractOpposite = {
                         vm.extractSelectedTo(toOpposite = dualPane)
                     },
-                    modifier = Modifier.width(260.dp)
+                    modifier = Modifier.width(276.dp)
                 )
             }
         }
 
-        // Bottom global status bar
-        HorizontalDivider(color = CommanderColors.Border, thickness = 1.dp)
+        // 5. Minimal Windows 11 Status Bar
+        HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(28.dp)
                 .background(CommanderColors.BgRibbon)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            val realCount = activePaneState.visibleEntries.count { it.category != FileCategory.PARENT }
+            val selEntries = activePaneState.entries.filter { it.path in activePaneState.selectedPaths }
+            val selCount = selEntries.size
+            val selBytes = selEntries.sumOf { it.sizeBytes }
+
+            val leftStatus = buildString {
+                append("$realCount items")
+                if (selCount > 0) {
+                    append("   |   $selCount item selected (${Formatters.formatSize(selBytes)})")
+                } else if (statusBanner.isNotBlank() && statusBanner != "Siap") {
+                    append("   |   $statusBanner")
+                }
+            }
+
             Text(
-                text = statusBanner,
+                text = leftStatus,
                 color = CommanderColors.TextSecondary,
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+
             clipboard?.let { clip ->
                 val badgeColor = if (clip.mode == ClipboardMode.CUT) CommanderColors.AccentAmber else CommanderColors.AccentCyan
                 Text(
-                    text = "${clip.mode.name}: ${clip.sourcePaths.size} item",
+                    text = "${clip.mode.name}: ${clip.sourcePaths.size}",
                     color = badgeColor,
                     fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
                         .background(badgeColor.copy(alpha = 0.14f))
-                        .border(1.dp, badgeColor.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
                         .padding(horizontal = 6.dp, vertical = 1.dp)
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text(
-                    text = "Internal: ${Formatters.formatSize(storageStats.freeBytes)} bebas / ${Formatters.formatSize(storageStats.totalBytes)}",
-                    color = CommanderColors.TextMuted,
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace
+                    text = "Internal: ${Formatters.formatSize(storageStats.freeBytes)} free of ${Formatters.formatSize(storageStats.totalBytes)}",
+                    color = CommanderColors.TextSecondary,
+                    fontSize = 11.sp
                 )
                 LinearProgressIndicator(
                     progress = { storageStats.usedFraction },
-                    modifier = Modifier.width(72.dp).height(5.dp).clip(RoundedCornerShape(3.dp)),
+                    modifier = Modifier.width(68.dp).height(5.dp).clip(RoundedCornerShape(3.dp)),
                     color = if (storageStats.usedFraction > 0.9f) CommanderColors.AccentRed else CommanderColors.AccentCyan,
-                    trackColor = CommanderColors.BgInput
+                    trackColor = CommanderColors.Border
                 )
             }
         }
@@ -550,7 +855,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
         is CommanderDialog.DeleteConfirm -> {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
-                containerColor = CommanderColors.BgPaneHeader,
+                containerColor = CommanderColors.BgCard,
                 title = { Text("Hapus ${dlg.count} item?", color = CommanderColors.TextPrimary) },
                 text = {
                     Text(
@@ -579,7 +884,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
         is CommanderDialog.ExtractZip -> {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
-                containerColor = CommanderColors.BgPaneHeader,
+                containerColor = CommanderColors.BgCard,
                 title = { Text("Ekstrak ${dlg.zipName}", color = CommanderColors.TextPrimary, fontSize = 16.sp) },
                 text = {
                     Text(
@@ -619,6 +924,52 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
 }
 
 @Composable
+private fun ExplorerTab(
+    title: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .height(34.dp)
+            .width(168.dp)
+            .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+            .background(if (selected) CommanderColors.BgTabActive else CommanderColors.BgTabInactive)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            Icons.Default.Folder,
+            contentDescription = null,
+            tint = CommanderColors.AccentCyan,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = title,
+            color = if (selected) CommanderColors.TextPrimary else CommanderColors.TextSecondary,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun ToolbarDivider() {
+    Box(
+        modifier = Modifier
+            .padding(horizontal = 6.dp)
+            .width(1.dp)
+            .height(22.dp)
+            .background(CommanderColors.Border)
+    )
+}
+
+@Composable
 private fun InputDialog(
     title: String,
     placeholder: String,
@@ -630,7 +981,7 @@ private fun InputDialog(
     var text by remember { mutableStateOf(initialValue) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = CommanderColors.BgPaneHeader,
+        containerColor = CommanderColors.BgCard,
         title = { Text(title, color = CommanderColors.TextPrimary, fontSize = 16.sp) },
         text = {
             OutlinedTextField(
@@ -672,8 +1023,8 @@ private fun PermissionGateScreen(onGrantClick: () -> Unit) {
                 .width(420.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(CommanderColors.BgPane)
-                .border(1.dp, CommanderColors.BorderActive, RoundedCornerShape(12.dp))
-                .padding(24.dp),
+                .border(1.dp, CommanderColors.Border, RoundedCornerShape(12.dp))
+                .padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
@@ -682,23 +1033,24 @@ private fun PermissionGateScreen(onGrantClick: () -> Unit) {
                 tint = CommanderColors.AccentCyan,
                 modifier = Modifier.size(44.dp)
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
             Text(
                 "DeX Commander",
                 color = CommanderColors.TextPrimary,
                 fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "Dual-pane File & Archive Manager ala Windows Explorer untuk Samsung DeX.",
+                "File & Archive Manager bergaya Windows 11 untuk Samsung DeX.",
                 color = CommanderColors.TextSecondary,
-                fontSize = 12.sp
+                fontSize = 13.sp
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(20.dp))
             Button(
                 onClick = onGrantClick,
-                colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentCyan)
+                colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentCyan),
+                shape = RoundedCornerShape(6.dp)
             ) {
                 Text("Izinkan Akses Penyimpanan", color = CommanderColors.BgRoot, fontWeight = FontWeight.SemiBold)
             }

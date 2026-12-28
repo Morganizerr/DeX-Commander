@@ -33,12 +33,12 @@ import java.io.File
 
 class CommanderViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = CommanderPrefs(application)
-    private val rootPath = FileOperations.defaultRootPath
+    val rootPath: String = FileOperations.defaultRootPath
 
     private val _leftPane = MutableStateFlow(
         PaneState(
             side = PaneSide.LEFT,
-            currentPath = validStartPath(prefs.leftPath, rootPath),
+            currentPath = validStartPath(prefs.leftPath, "$rootPath/Download"),
             sortField = prefs.sortField,
             sortAscending = prefs.sortAscending
         )
@@ -48,7 +48,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
     private val _rightPane = MutableStateFlow(
         PaneState(
             side = PaneSide.RIGHT,
-            currentPath = validStartPath(prefs.rightPath, "$rootPath/Download"),
+            currentPath = validStartPath(prefs.rightPath, rootPath),
             sortField = prefs.sortField,
             sortAscending = prefs.sortAscending
         )
@@ -82,7 +82,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
     private val _pinnedPaths = MutableStateFlow(prefs.pinnedPaths)
     val pinnedPaths: StateFlow<Set<String>> = _pinnedPaths.asStateFlow()
 
-    private val _statusBanner = MutableStateFlow("Siap — Klik dua kali folder/ZIP atau pakai shortcut keyboard (F5/F6/F7/Del)")
+    private val _statusBanner = MutableStateFlow("Siap")
     val statusBanner: StateFlow<String> = _statusBanner.asStateFlow()
 
     private val _hasStoragePermission = MutableStateFlow(false)
@@ -99,6 +99,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun getQuickBookmarks(): List<QuickBookmark> {
         val defaults = listOf(
+            QuickBookmark("Home", rootPath),
             QuickBookmark("Internal", rootPath),
             QuickBookmark("Download", "$rootPath/Download"),
             QuickBookmark("Documents", "$rootPath/Documents"),
@@ -264,7 +265,8 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             selectedPaths = emptySet(),
             cursorIndex = 0,
             searchQuery = "",
-            historyBack = updatedHistory
+            historyBack = updatedHistory,
+            historyForward = emptyList()
         )
         if (side == PaneSide.LEFT) prefs.leftPath = path else prefs.rightPath = path
         reloadPane(side)
@@ -281,10 +283,29 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         flow.value = state.copy(
             currentPath = prev,
             historyBack = state.historyBack.dropLast(1),
+            historyForward = (state.historyForward + state.currentPath).takeLast(30),
             selectedPaths = emptySet(),
             cursorIndex = 0,
             searchQuery = ""
         )
+        if (side == PaneSide.LEFT) prefs.leftPath = prev else prefs.rightPath = prev
+        reloadPane(side)
+    }
+
+    fun navigateForward(side: PaneSide) {
+        val flow = paneFlow(side)
+        val state = flow.value
+        if (state.isInsideZip) return
+        val next = state.historyForward.lastOrNull() ?: return
+        flow.value = state.copy(
+            currentPath = next,
+            historyBack = (state.historyBack + state.currentPath).takeLast(30),
+            historyForward = state.historyForward.dropLast(1),
+            selectedPaths = emptySet(),
+            cursorIndex = 0,
+            searchQuery = ""
+        )
+        if (side == PaneSide.LEFT) prefs.leftPath = next else prefs.rightPath = next
         reloadPane(side)
     }
 
@@ -326,7 +347,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             searchQuery = ""
         )
         reloadPane(side)
-        notifyStatus("Membuka isi arsip ZIP: ${File(zipPath).name}")
+        notifyStatus("Membuka arsip ZIP: ${File(zipPath).name}")
     }
 
     fun onEntryClicked(side: PaneSide, entry: FileEntry, index: Int) {
@@ -425,7 +446,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             sourcePane = pane.side
         )
         val label = if (mode == ClipboardMode.COPY) "disalin ke clipboard" else "siap dipindahkan (Cut)"
-        notifyStatus("${targets.size} item $label — tekan Ctrl+V di panel tujuan")
+        notifyStatus("${targets.size} item $label")
     }
 
     fun pasteClipboard() {
