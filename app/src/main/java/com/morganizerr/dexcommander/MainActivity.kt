@@ -301,6 +301,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                     ev.key == Key.DirectionDown -> { vm.moveCursor(1); true }
                     ev.key == Key.DirectionUp -> { vm.moveCursor(-1); true }
                     ev.key == Key.Enter || ev.key == Key.NumPadEnter -> { vm.activateCursor(); true }
+                    ev.key == Key.Escape -> { vm.clearSelection(activeSide); true }
                     ev.key == Key.Backspace -> { vm.goUp(activeSide); true }
                     ev.isCtrlPressed && ev.key == Key.A -> { vm.selectAll(); true }
                     ev.isCtrlPressed && ev.key == Key.C -> { vm.copyToClipboard(ClipboardMode.COPY); true }
@@ -853,6 +854,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                 onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(PaneSide.LEFT, entry) },
                                 onToggleSelect = { entry, idx -> vm.toggleSelectEntry(PaneSide.LEFT, entry, idx) },
                                 onContextFocus = { entry, idx -> vm.focusForContextMenu(PaneSide.LEFT, entry, idx) },
+                                onDropPaths = { paths -> vm.movePathsToDirectory(paths, leftPane.currentPath) },
                                 modifier = Modifier.weight(1f)
                             )
                             FilePanePanel(
@@ -875,6 +877,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                 onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(PaneSide.RIGHT, entry) },
                                 onToggleSelect = { entry, idx -> vm.toggleSelectEntry(PaneSide.RIGHT, entry, idx) },
                                 onContextFocus = { entry, idx -> vm.focusForContextMenu(PaneSide.RIGHT, entry, idx) },
+                                onDropPaths = { paths -> vm.movePathsToDirectory(paths, rightPane.currentPath) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -1037,6 +1040,19 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                         if (selCount > 0) append(" ($selCount selected)")
                         else if (statusBanner.isNotBlank() && statusBanner != "Ready") append(" · $statusBanner")
                         append(" · ${Formatters.formatSize(storageStats.freeBytes)} free")
+                    }
+                    if (selCount > 0) {
+                        Text(
+                            text = "Clear selection",
+                            color = CommanderColors.AccentCyan,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(CommanderColors.AccentCyan.copy(alpha = 0.12f))
+                                .clickable { vm.clearSelection(activeSide) }
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
                     }
                     Text(
                         text = infoText,

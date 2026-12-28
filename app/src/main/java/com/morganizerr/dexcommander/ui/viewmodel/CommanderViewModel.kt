@@ -571,11 +571,20 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
                     anchorIndex = index
                 )
             }
+            state.selectedPaths.isNotEmpty() && entry.category != FileCategory.PARENT -> {
+                // Sticky multi-select: once selection mode is active, single-click toggles items
+                val next = state.selectedPaths.toMutableSet()
+                if (next.contains(entry.path)) next.remove(entry.path) else next.add(entry.path)
+                flow.value = state.copy(
+                    selectedPaths = next,
+                    cursorIndex = index,
+                    anchorIndex = index
+                )
+            }
             else -> {
                 flow.value = state.copy(
                     cursorIndex = index,
-                    anchorIndex = index,
-                    selectedPaths = if (state.selectedPaths.isNotEmpty() && entry.path !in state.selectedPaths) emptySet() else state.selectedPaths
+                    anchorIndex = index
                 )
             }
         }
@@ -625,6 +634,44 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         val nextSelected = if (entry.path in state.selectedPaths) state.selectedPaths else emptySet()
         flow.value = state.copy(cursorIndex = index, anchorIndex = index, selectedPaths = nextSelected)
         if (entry.category != FileCategory.PARENT) loadPreviewFor(entry)
+    }
+
+    fun clearSelection(side: PaneSide = _activeSide.value) {
+        val flow = paneFlow(side)
+        flow.value = flow.value.copy(selectedPaths = emptySet())
+    }
+
+    fun movePathsToDirectory(sourcePaths: List<String>, destDirPath: String) {
+        val destDir = File(destDirPath)
+        if (!destDir.exists() || !destDir.isDirectory) {
+            notifyStatus("Destination folder is not writable")
+            return
+        }
+        val validSources = sourcePaths
+            .map { File(it) }
+            .filter { src ->
+                src.exists() &&
+                    src.parentFile?.absolutePath != destDir.absolutePath &&
+                    src.absolutePath != destDir.absolutePath &&
+                    !(src.isDirectory && destDir.absolutePath.startsWith(src.absolutePath + File.separator))
+            }
+        if (validSources.isEmpty()) {
+            notifyStatus("Already in ${destDir.name}")
+            return
+        }
+        runBatchOperation(
+            title = "Moving → ${destDir.name}",
+            total = validSources.size
+        ) { onProgress ->
+            var moved = 0
+            validSources.forEachIndexed { i, src ->
+                onProgress(src.name, i + 1)
+                if (FileOperations.moveRecursive(src, destDir, overwrite = false).isSuccess) {
+                    moved++
+                }
+            }
+            "$moved item(s) moved to ${destDir.name}"
+        }
     }
 
     fun selectAll(side: PaneSide = _activeSide.value) {

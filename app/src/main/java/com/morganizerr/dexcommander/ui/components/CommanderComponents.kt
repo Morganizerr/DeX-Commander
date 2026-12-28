@@ -1,7 +1,17 @@
 package com.morganizerr.dexcommander.ui.components
 
+import android.content.ClipData
+import android.content.ClipDescription
 import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.draganddrop.dragAndDropSource
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.DragAndDropTransferData
+import androidx.compose.ui.draganddrop.mimeTypes
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -367,6 +377,9 @@ private fun sidebarIconFor(label: String, isPinned: Boolean): ImageVector {
     }
 }
 
+private const val DX_DRAG_LABEL = "dx_archiver_paths"
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FilePanePanel(
     pane: PaneState,
@@ -383,28 +396,93 @@ fun FilePanePanel(
     onEntryDoubleClick: (FileEntry) -> Unit,
     onToggleSelect: (FileEntry, Int) -> Unit,
     onContextFocus: (FileEntry, Int) -> Unit,
+    onDropPaths: (List<String>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val hasMultiSelect = pane.selectedPaths.isNotEmpty()
-    val containerModifier = if (showPaneLabel) {
+    var isDragTarget by remember { mutableStateOf(false) }
+
+    val dropTarget = remember(pane.currentPath, pane.isInsideZip, onDropPaths) {
+        object : DragAndDropTarget {
+            override fun onEntered(event: DragAndDropEvent) {
+                if (!pane.isInsideZip) isDragTarget = true
+            }
+            override fun onExited(event: DragAndDropEvent) {
+                isDragTarget = false
+            }
+            override fun onEnded(event: DragAndDropEvent) {
+                isDragTarget = false
+            }
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                isDragTarget = false
+                if (pane.isInsideZip) return false
+                val clip = event.toAndroidDragEvent().clipData ?: return false
+                val itemCount = clip.itemCount
+                if (itemCount <= 0) return false
+                val paths = buildList {
+                    for (i in 0 until itemCount) {
+                        val txt = clip.getItemAt(i).text?.toString().orEmpty()
+                        txt.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.forEach(::add)
+                    }
+                }
+                if (paths.isEmpty()) return false
+                onDropPaths(paths)
+                return true
+            }
+        }
+    }
+
+    val baseModifier = if (showPaneLabel) {
         modifier
             .fillMaxHeight()
             .clip(RoundedCornerShape(8.dp))
-            .background(CommanderColors.BgPane)
+            .background(if (isDragTarget) CommanderColors.AccentCyan.copy(alpha = 0.08f) else CommanderColors.BgPane)
             .border(
-                width = 1.dp,
-                color = if (isActive) CommanderColors.BorderActive.copy(alpha = 0.50f) else CommanderColors.BorderSubtle,
+                width = if (isDragTarget) 2.dp else 1.dp,
+                color = when {
+                    isDragTarget -> CommanderColors.AccentCyan
+                    isActive -> CommanderColors.BorderActive.copy(alpha = 0.50f)
+                    else -> CommanderColors.BorderSubtle
+                },
                 shape = RoundedCornerShape(8.dp)
             )
             .clickable(onClick = onActivate)
     } else {
         modifier
             .fillMaxHeight()
-            .background(CommanderColors.BgPane)
+            .background(if (isDragTarget) CommanderColors.AccentCyan.copy(alpha = 0.08f) else CommanderColors.BgPane)
+            .border(
+                width = if (isDragTarget) 2.dp else 0.dp,
+                color = if (isDragTarget) CommanderColors.AccentCyan else Color.Transparent
+            )
             .clickable(onClick = onActivate)
     }
 
+    val containerModifier = baseModifier.dragAndDropTarget(
+        shouldStartDragAndDrop = { event ->
+            !pane.isInsideZip && event.mimeTypes().contains(ClipDescription.MIMETYPE_TEXT_PLAIN)
+        },
+        target = dropTarget
+    )
+
     Column(modifier = containerModifier) {
+        if (isDragTarget) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(CommanderColors.AccentCyan.copy(alpha = 0.16f))
+                    .padding(vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val destName = if (pane.currentPath == FileOperations.defaultRootPath) "Internal" else File(pane.currentPath).name
+                Text(
+                    text = "Drop to move to $destName",
+                    color = CommanderColors.AccentCyan,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
         if (showPaneLabel) {
             val folderLabel = when {
                 pane.isInsideZip -> File(pane.activeZipPath ?: "").name
@@ -521,15 +599,16 @@ fun FilePanePanel(
                 }
                 viewMode == ViewMode.GRID -> {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 128.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        columns = GridCells.Adaptive(minSize = 136.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         itemsIndexed(pane.visibleEntries, key = { _, it -> it.path }) { idx, entry ->
                             val isSelected = entry.path in pane.selectedPaths
                             val isCursor = isActive && idx == pane.cursorIndex
+                            val dragPaths = if (isSelected) pane.selectedPaths.toList() else listOf(entry.path)
                             FileGridItem(
                                 entry = entry,
                                 isSelected = isSelected,
@@ -538,6 +617,7 @@ fun FilePanePanel(
                                 isInsideZip = pane.isInsideZip,
                                 isInsideTrash = isInsideTrash,
                                 multiCount = pane.selectedPaths.size,
+                                dragPaths = dragPaths,
                                 contextCallbacks = contextCallbacks,
                                 onClick = { onEntryClick(entry, idx) },
                                 onDoubleClick = { onEntryDoubleClick(entry) },
@@ -557,6 +637,7 @@ fun FilePanePanel(
                         itemsIndexed(pane.visibleEntries, key = { _, it -> it.path }) { idx, entry ->
                             val isSelected = entry.path in pane.selectedPaths
                             val isCursor = isActive && idx == pane.cursorIndex
+                            val dragPaths = if (isSelected) pane.selectedPaths.toList() else listOf(entry.path)
                             FileRow(
                                 entry = entry,
                                 isSelected = isSelected,
@@ -568,6 +649,7 @@ fun FilePanePanel(
                                 isInsideZip = pane.isInsideZip,
                                 isInsideTrash = isInsideTrash,
                                 multiCount = pane.selectedPaths.size,
+                                dragPaths = dragPaths,
                                 contextCallbacks = contextCallbacks,
                                 onClick = { onEntryClick(entry, idx) },
                                 onDoubleClick = { onEntryDoubleClick(entry) },
@@ -753,6 +835,7 @@ private fun FileRow(
     isInsideZip: Boolean,
     isInsideTrash: Boolean,
     multiCount: Int,
+    dragPaths: List<String>,
     contextCallbacks: EntryContextCallbacks,
     onClick: () -> Unit,
     onDoubleClick: () -> Unit,
@@ -760,6 +843,7 @@ private fun FileRow(
     onContextFocus: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val canDrag = !isInsideZip && entry.category != FileCategory.PARENT && !entry.isVirtualZipEntry
     var hovered by remember { mutableStateOf(false) }
 
     val bg = when {
@@ -786,6 +870,19 @@ private fun FileRow(
                 .height(36.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .background(bg)
+                .then(
+                    if (canDrag) {
+                        Modifier.dragAndDropSource {
+                            detectDragGestures { _, _ ->
+                                startTransfer(
+                                    DragAndDropTransferData(
+                                        clipData = ClipData.newPlainText(DX_DRAG_LABEL, dragPaths.joinToString("\n"))
+                                    )
+                                )
+                            }
+                        }
+                    } else Modifier
+                )
                 .pointerInput(entry.path) {
                     awaitPointerEventScope {
                         while (true) {
@@ -905,6 +1002,7 @@ private fun FileGridItem(
     isInsideZip: Boolean,
     isInsideTrash: Boolean,
     multiCount: Int,
+    dragPaths: List<String>,
     contextCallbacks: EntryContextCallbacks,
     onClick: () -> Unit,
     onDoubleClick: () -> Unit,
@@ -912,6 +1010,7 @@ private fun FileGridItem(
     onContextFocus: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val canDrag = !isInsideZip && entry.category != FileCategory.PARENT && !entry.isVirtualZipEntry
     var hovered by remember { mutableStateOf(false) }
     val bg = when {
         isSelected -> CommanderColors.BgRowSelected
@@ -937,6 +1036,19 @@ private fun FileGridItem(
                     width = if (isSelected) 1.5.dp else 0.dp,
                     color = if (isSelected) CommanderColors.AccentCyan.copy(alpha = 0.75f) else Color.Transparent,
                     shape = RoundedCornerShape(10.dp)
+                )
+                .then(
+                    if (canDrag) {
+                        Modifier.dragAndDropSource {
+                            detectDragGestures { _, _ ->
+                                startTransfer(
+                                    DragAndDropTransferData(
+                                        clipData = ClipData.newPlainText(DX_DRAG_LABEL, dragPaths.joinToString("\n"))
+                                    )
+                                )
+                            }
+                        }
+                    } else Modifier
                 )
                 .pointerInput(entry.path) {
                     awaitPointerEventScope {
@@ -1023,12 +1135,12 @@ private fun FileGridItem(
             Text(
                 text = entry.name,
                 color = CommanderColors.TextPrimary,
-                fontSize = 10.5.sp,
+                fontSize = 10.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
-                lineHeight = 13.5.sp,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)
+                lineHeight = 13.sp,
+                modifier = Modifier.fillMaxWidth()
             )
             if (!entry.isDirectory && entry.category != FileCategory.PARENT) {
                 Text(
