@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -153,11 +154,69 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleIncomingIntent(intent)
         setContent {
             val currentTheme by viewModel.appTheme.collectAsState()
             DeXCommanderTheme(appTheme = currentTheme) {
                 CommanderRootScreen(viewModel)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_VIEW) return
+        val uri = incoming.data ?: return
+        val resolved = resolveIncomingFile(uri) ?: return
+        viewModel.setPendingExternalFile(resolved.absolutePath)
+    }
+
+    private fun resolveIncomingFile(uri: Uri): File? {
+        return try {
+            when (uri.scheme?.lowercase()) {
+                "file" -> uri.path?.let(::File)?.takeIf { it.exists() }
+                "content" -> {
+                    // Direct mapping for own FileProvider & common storage document URIs
+                    val rawPath = uri.path.orEmpty()
+                    val directCandidate = when {
+                        rawPath.startsWith("/external_storage/") ->
+                            File(Environment.getExternalStorageDirectory(), rawPath.removePrefix("/external_storage/"))
+                        rawPath.contains("/document/primary:") ->
+                            File(Environment.getExternalStorageDirectory(), rawPath.substringAfter("/document/primary:"))
+                        else -> null
+                    }
+                    if (directCandidate != null && directCandidate.exists()) {
+                        return directCandidate
+                    }
+
+                    // Fallback: copy stream into app cache so ZIP/text can still be opened
+                    val displayName = contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME),
+                        null,
+                        null,
+                        null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "opened_file"
+
+                    val safeName = displayName.replace('/', '_').replace('\\', '_')
+                    val outDir = File(cacheDir, "opened").apply { mkdirs() }
+                    val dest = File(outDir, safeName)
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        dest.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
+                    }
+                    dest.takeIf { it.exists() }
+                }
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -200,6 +259,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
     val recursiveSearch by vm.recursiveSearch.collectAsState()
     val fileHashes by vm.fileHashes.collectAsState()
     val isComputingHash by vm.isComputingHash.collectAsState()
+    val pendingExternalFile by vm.pendingExternalFile.collectAsState()
 
     var activeDialog by remember { mutableStateOf<CommanderDialog?>(null) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -215,6 +275,30 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
     ) { results ->
         val ok = results.values.all { it }
         vm.setStoragePermission(ok)
+    }
+
+    LaunchedEffect(pendingExternalFile) {
+        val extPath = pendingExternalFile ?: return@LaunchedEffect
+        val file = File(extPath)
+        if (file.exists()) {
+            val ext = Formatters.extensionOf(file.name, isDirectory = false)
+            when {
+                Formatters.isZipArchive(file.name) -> {
+                    vm.enterZip(activeSide, file.absolutePath, "")
+                }
+                Formatters.isSupportedArchive(file.name) -> {
+                    file.parent?.let { vm.navigateTo(activeSide, it) }
+                    activeDialog = CommanderDialog.ExtractZip(file.name)
+                }
+                Formatters.isTextPreviewable(ext) -> {
+                    activeDialog = CommanderDialog.TextEditor(file.absolutePath, file.name)
+                }
+                else -> {
+                    file.parent?.let { vm.navigateTo(activeSide, it) }
+                }
+            }
+        }
+        vm.setPendingExternalFile(null)
     }
 
     LaunchedEffect(Unit) {

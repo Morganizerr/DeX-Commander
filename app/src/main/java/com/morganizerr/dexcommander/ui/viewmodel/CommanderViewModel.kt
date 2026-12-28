@@ -163,6 +163,13 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
     private val _isComputingHash = MutableStateFlow(false)
     val isComputingHash: StateFlow<Boolean> = _isComputingHash.asStateFlow()
 
+    private val _pendingExternalFile = MutableStateFlow<String?>(null)
+    val pendingExternalFile: StateFlow<String?> = _pendingExternalFile.asStateFlow()
+
+    fun setPendingExternalFile(path: String?) {
+        _pendingExternalFile.value = path
+    }
+
     private var previewJob: Job? = null
     private var searchJob: Job? = null
     private var hashJob: Job? = null
