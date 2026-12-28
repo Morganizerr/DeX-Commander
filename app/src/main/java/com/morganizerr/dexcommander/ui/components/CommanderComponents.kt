@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -189,6 +190,7 @@ fun SidebarNavigationPane(
     currentPath: String,
     isInsideZip: Boolean,
     compact: Boolean = false,
+    headerContent: (@Composable () -> Unit)? = null,
     onNavigate: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -199,51 +201,74 @@ fun SidebarNavigationPane(
         modifier = modifier
             .fillMaxHeight()
             .background(CommanderColors.BgSidebar)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = if (compact) 4.dp else 8.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+            .padding(horizontal = if (compact) 4.dp else 10.dp, vertical = 10.dp)
     ) {
-        defaultItems.forEach { bm ->
-            val isSelected = !isInsideZip && currentPath == bm.path
-            SidebarItemRow(
-                label = bm.label,
-                icon = sidebarIconFor(bm.label, false),
-                iconTint = if (isSelected) CommanderColors.AccentCyan else CommanderColors.TextSecondary,
-                selected = isSelected,
-                compact = compact,
-                onClick = { onNavigate(bm.path) }
-            )
+        if (headerContent != null) {
+            headerContent()
+            Spacer(Modifier.height(10.dp))
         }
-
-        if (pinnedItems.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider(
-                color = CommanderColors.BorderSubtle,
-                modifier = Modifier.padding(horizontal = if (compact) 4.dp else 8.dp)
-            )
-            Spacer(Modifier.height(6.dp))
-            if (!compact) {
-                Text(
-                    text = "Pinned",
-                    color = CommanderColors.TextMuted,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-            pinnedItems.forEach { bm ->
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            defaultItems.forEach { bm ->
                 val isSelected = !isInsideZip && currentPath == bm.path
+                val dotColor = sidebarDotColorFor(bm.label)
                 SidebarItemRow(
                     label = bm.label,
-                    icon = Icons.Default.PushPin,
-                    iconTint = CommanderColors.AccentAmber,
+                    icon = sidebarIconFor(bm.label, false),
+                    iconTint = if (isSelected) Color.White else CommanderColors.AccentCyan,
+                    dotColor = dotColor,
+                    showChevron = bm.label != "Trash" && bm.label != "Internal",
                     selected = isSelected,
                     compact = compact,
                     onClick = { onNavigate(bm.path) }
                 )
             }
+
+            if (pinnedItems.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(
+                    color = CommanderColors.BorderSubtle,
+                    modifier = Modifier.padding(horizontal = if (compact) 4.dp else 6.dp)
+                )
+                Spacer(Modifier.height(6.dp))
+                if (!compact) {
+                    Text(
+                        text = "Pinned",
+                        color = CommanderColors.TextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                pinnedItems.forEach { bm ->
+                    val isSelected = !isInsideZip && currentPath == bm.path
+                    SidebarItemRow(
+                        label = bm.label,
+                        icon = Icons.Default.PushPin,
+                        iconTint = if (isSelected) Color.White else CommanderColors.AccentAmber,
+                        dotColor = null,
+                        showChevron = false,
+                        selected = isSelected,
+                        compact = compact,
+                        onClick = { onNavigate(bm.path) }
+                    )
+                }
+            }
         }
     }
+}
+
+private fun sidebarDotColorFor(label: String): Color? = when (label) {
+    "Documents" -> Color(0xFFFF5F57)
+    "Pictures" -> Color(0xFF2E9DF7)
+    "DCIM" -> Color(0xFFAF52DE)
+    "Music" -> Color(0xFF34C759)
+    "Trash" -> Color(0xFFFFB020)
+    else -> null
 }
 
 @Composable
@@ -251,21 +276,23 @@ private fun SidebarItemRow(
     label: String,
     icon: ImageVector,
     iconTint: Color,
+    dotColor: Color?,
+    showChevron: Boolean,
     selected: Boolean,
     compact: Boolean,
     onClick: () -> Unit
 ) {
     var hovered by remember { mutableStateOf(false) }
     val rowBg = when {
-        selected -> CommanderColors.BgRowSelected
+        selected -> CommanderColors.AccentCyan
         hovered -> CommanderColors.BgRowHover
         else -> Color.Transparent
     }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(36.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .height(32.dp)
+            .clip(RoundedCornerShape(7.dp))
             .background(rowBg)
             .pointerInput(label) {
                 awaitPointerEventScope {
@@ -279,36 +306,48 @@ private fun SidebarItemRow(
                 }
             }
             .clickable(onClick = onClick)
-            .padding(end = if (compact) 0.dp else 10.dp),
+            .padding(horizontal = if (compact) 0.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (compact) Arrangement.Center else Arrangement.Start
     ) {
         if (!compact) {
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(if (selected) 18.dp else 0.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(if (selected) CommanderColors.AccentCyan else Color.Transparent)
-            )
-            Spacer(Modifier.width(9.dp))
+            if (showChevron) {
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = if (selected) Color.White.copy(alpha = 0.85f) else CommanderColors.TextMuted.copy(alpha = 0.7f),
+                    modifier = Modifier.size(13.dp)
+                )
+            } else {
+                Spacer(Modifier.width(13.dp))
+            }
+            Spacer(Modifier.width(3.dp))
         }
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = iconTint,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(16.dp)
         )
         if (!compact) {
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = label,
-                color = if (selected) CommanderColors.TextPrimary else CommanderColors.TextSecondary,
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                color = if (selected) Color.White else CommanderColors.TextPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+            if (dotColor != null && !selected) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(dotColor)
+                )
+            }
         }
     }
 }
@@ -482,10 +521,10 @@ fun FilePanePanel(
                 }
                 viewMode == ViewMode.GRID -> {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 112.dp),
-                        contentPadding = PaddingValues(10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        columns = GridCells.Adaptive(minSize = 116.dp),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         itemsIndexed(pane.visibleEntries, key = { _, it -> it.path }) { idx, entry ->
@@ -876,9 +915,9 @@ private fun FileGridItem(
     var hovered by remember { mutableStateOf(false) }
     val bg = when {
         isSelected -> CommanderColors.BgRowSelected
-        hovered -> CommanderColors.BgRowHover
-        isCursor -> CommanderColors.BgRowCursor
-        else -> CommanderColors.BgCard.copy(alpha = 0.45f)
+        hovered -> CommanderColors.BgRowHover.copy(alpha = 0.7f)
+        isCursor -> CommanderColors.BgRowCursor.copy(alpha = 0.55f)
+        else -> Color.Transparent
     }
     val (icon, tint) = iconForCategory(entry.category)
 
@@ -895,17 +934,21 @@ private fun FileGridItem(
                 .clip(RoundedCornerShape(8.dp))
                 .background(bg)
                 .border(
-                    width = 1.dp,
-                    color = if (isSelected) CommanderColors.AccentCyan.copy(alpha = 0.7f) else CommanderColors.BorderSubtle,
-                    shape = RoundedCornerShape(8.dp)
+                    width = if (isSelected) 1.5.dp else 0.dp,
+                    color = if (isSelected) CommanderColors.AccentCyan.copy(alpha = 0.75f) else Color.Transparent,
+                    shape = RoundedCornerShape(10.dp)
                 )
                 .pointerInput(entry.path) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent()
-                            if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                                onContextFocus()
-                                menuExpanded = true
+                            when {
+                                event.type == PointerEventType.Enter -> hovered = true
+                                event.type == PointerEventType.Exit -> hovered = false
+                                event.type == PointerEventType.Press && event.buttons.isSecondaryPressed -> {
+                                    onContextFocus()
+                                    menuExpanded = true
+                                }
                             }
                         }
                     }
@@ -915,46 +958,65 @@ private fun FileGridItem(
                     onDoubleClick = onDoubleClick,
                     onLongClick = onLongClick
                 )
-                .padding(8.dp),
+                .padding(horizontal = 6.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            val bmp = thumbnail
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1.25f)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(CommanderColors.BgInput),
+                    .height(68.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val bmp = thumbnail
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = entry.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = tint,
-                        modifier = Modifier.size(34.dp)
-                    )
-                }
-                if (!entry.isDirectory && entry.extension.isNotBlank() && entry.category != FileCategory.PARENT) {
-                    Text(
-                        text = entry.extension.uppercase().take(4),
-                        color = Color.White,
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(4.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(tint.copy(alpha = 0.88f))
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                    )
+                when {
+                    bmp != null -> {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = entry.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(62.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, CommanderColors.BorderSubtle, RoundedCornerShape(8.dp))
+                        )
+                    }
+                    entry.isDirectory -> {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(60.dp)
+                        )
+                    }
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .width(52.dp)
+                                .height(62.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(CommanderColors.BgCard)
+                                .border(1.dp, CommanderColors.Border, RoundedCornerShape(6.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = tint,
+                                modifier = Modifier.size(28.dp).padding(bottom = 8.dp)
+                            )
+                            if (entry.extension.isNotBlank() && entry.category != FileCategory.PARENT) {
+                                Text(
+                                    text = entry.extension.uppercase().take(4),
+                                    color = tint,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 5.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(6.dp))

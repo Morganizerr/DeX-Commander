@@ -26,20 +26,20 @@ class CommanderPrefs(context: Context) {
         set(value) = prefs.edit().putBoolean("dual_pane_v2", value).apply()
 
     var showPreview: Boolean
-        get() = prefs.getBoolean("show_preview", true)
-        set(value) = prefs.edit().putBoolean("show_preview", value).apply()
+        get() = prefs.getBoolean("show_preview_v3", false)
+        set(value) = prefs.edit().putBoolean("show_preview_v3", value).apply()
 
     var viewMode: ViewMode
         get() = runCatching {
-            ViewMode.valueOf(prefs.getString("view_mode", ViewMode.DETAILS.name) ?: ViewMode.DETAILS.name)
-        }.getOrDefault(ViewMode.DETAILS)
-        set(value) = prefs.edit().putString("view_mode", value.name).apply()
+            ViewMode.valueOf(prefs.getString("view_mode_v3", ViewMode.GRID.name) ?: ViewMode.GRID.name)
+        }.getOrDefault(ViewMode.GRID)
+        set(value) = prefs.edit().putString("view_mode_v3", value.name).apply()
 
     var appTheme: AppTheme
         get() = runCatching {
-            AppTheme.valueOf(prefs.getString("app_theme", AppTheme.WINDOWS_DARK.name) ?: AppTheme.WINDOWS_DARK.name)
-        }.getOrDefault(AppTheme.WINDOWS_DARK)
-        set(value) = prefs.edit().putString("app_theme", value.name).apply()
+            AppTheme.valueOf(prefs.getString("app_theme_v3", AppTheme.FINDER_LIGHT.name) ?: AppTheme.FINDER_LIGHT.name)
+        }.getOrDefault(AppTheme.FINDER_LIGHT)
+        set(value) = prefs.edit().putString("app_theme_v3", value.name).apply()
 
     var sortField: SortField
         get() = runCatching {

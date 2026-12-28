@@ -52,6 +52,9 @@ import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ContentPaste
@@ -202,6 +205,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var newMenuExpanded by remember { mutableStateOf(false) }
     var themeMenuExpanded by remember { mutableStateOf(false) }
+    var moreMenuExpanded by remember { mutableStateOf(false) }
     var ctrlHeld by remember { mutableStateOf(false) }
     var shiftHeld by remember { mutableStateOf(false) }
     var previewWidthDp by remember { mutableStateOf(268f) }
@@ -330,516 +334,50 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 }
             }
     ) {
-        // 1. Title & Tab Strip
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(40.dp)
-                .background(CommanderColors.BgTitleBar)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(end = 16.dp, bottom = 8.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.dx_archiver_logo),
-                    contentDescription = "Dx Archiver",
-                    modifier = Modifier.size(20.dp).clip(RoundedCornerShape(4.dp))
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "Dx Archiver",
-                    color = CommanderColors.TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                tabs.forEach { tab ->
-                    ExplorerTab(
-                        title = tab.title,
-                        selected = tab.id == activeTabId,
-                        closable = tabs.size > 1,
-                        onClick = { vm.selectTab(tab.id) },
-                        onClose = { vm.closeTab(tab.id) }
-                    )
-                }
-                IconButton(
-                    onClick = { vm.addTab() },
-                    modifier = Modifier.padding(bottom = 2.dp).size(30.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Add,
-                        contentDescription = "New Tab",
-                        tint = CommanderColors.TextSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-
-        // 2. Command Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .background(CommanderColors.BgRibbon)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Box {
-                CommandBarButton(
-                    icon = Icons.Default.AddCircleOutline,
-                    label = "New",
-                    tint = CommanderColors.TextPrimary,
-                    trailingIcon = Icons.Default.KeyboardArrowDown,
-                    enabled = !activePaneState.isInsideZip,
-                    onClick = { newMenuExpanded = true }
-                )
-                DropdownMenu(
-                    expanded = newMenuExpanded,
-                    onDismissRequest = { newMenuExpanded = false },
-                    modifier = Modifier.background(CommanderColors.BgCard)
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("New Folder", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
-                        onClick = {
-                            newMenuExpanded = false
-                            activeDialog = CommanderDialog.NewFolder
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("New Text File", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
-                        onClick = {
-                            newMenuExpanded = false
-                            activeDialog = CommanderDialog.NewFile
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                "Paste",
-                                color = if (clipboard != null) CommanderColors.AccentCyan else CommanderColors.TextMuted,
-                                fontSize = 13.sp
-                            )
-                        },
-                        enabled = clipboard != null,
-                        onClick = {
-                            newMenuExpanded = false
-                            vm.pasteClipboard()
-                        }
-                    )
-                }
-            }
-
-            ToolbarDivider()
-
-            CommandBarButton(
-                icon = Icons.Default.ContentCut,
-                enabled = !activePaneState.isInsideZip,
-                onClick = { vm.copyToClipboard(ClipboardMode.CUT) }
-            )
-            CommandBarButton(
-                icon = Icons.Default.ContentCopy,
-                enabled = !activePaneState.isInsideZip,
-                onClick = { vm.copyToClipboard(ClipboardMode.COPY) }
-            )
-            CommandBarButton(
-                icon = Icons.Default.ContentPaste,
-                tint = if (clipboard != null) CommanderColors.AccentCyan else CommanderColors.TextPrimary,
-                enabled = clipboard != null && !activePaneState.isInsideZip,
-                onClick = { vm.pasteClipboard() }
-            )
-            CommandBarButton(
-                icon = Icons.Default.DriveFileRenameOutline,
-                enabled = !activePaneState.isInsideZip,
-                onClick = {
-                    val targets = vm.getTargetEntries()
-                    when {
-                        targets.size > 1 -> activeDialog = CommanderDialog.BatchRename(targets.size, targets.first().name, targets.first().isDirectory)
-                        targets.size == 1 -> activeDialog = CommanderDialog.Rename(targets.first().name)
-                    }
-                }
-            )
-            CommandBarButton(
-                icon = Icons.Default.Delete,
-                enabled = !activePaneState.isInsideZip,
-                onClick = {
-                    val targets = vm.getTargetEntries()
-                    if (targets.isNotEmpty()) {
-                        activeDialog = CommanderDialog.DeleteConfirm(
-                            targets.size,
-                            targets.first().name,
-                            vm.isInsideTrash(activePaneState.currentPath)
-                        )
-                    }
-                }
-            )
-
-            ToolbarDivider()
-
-            CommandBarButton(
-                icon = Icons.Default.Archive,
-                label = "ZIP",
-                tint = CommanderColors.TextPrimary,
-                enabled = !activePaneState.isInsideZip,
-                onClick = {
-                    val targets = vm.getTargetEntries()
-                    val defaultName = if (targets.size == 1) "${targets.first().name.substringBeforeLast('.')}.zip" else "archive.zip"
-                    if (targets.isNotEmpty()) activeDialog = CommanderDialog.CreateZip(defaultName)
-                }
-            )
-            CommandBarButton(
-                icon = Icons.Default.Unarchive,
-                label = "Extract",
-                tint = CommanderColors.AccentGreen,
-                onClick = {
-                    val archiveName = if (activePaneState.isInsideZip) {
-                        File(activePaneState.activeZipPath ?: "").name
-                    } else {
-                        vm.getTargetEntries().firstOrNull { Formatters.isSupportedArchive(it.name) }?.name
-                    }
-                    if (archiveName != null) activeDialog = CommanderDialog.ExtractZip(archiveName)
-                }
-            )
-
-            ToolbarDivider()
-
-            Box {
-                CommandBarButton(
-                    icon = Icons.Default.SwapVert,
-                    label = "Sort",
-                    trailingIcon = Icons.Default.KeyboardArrowDown,
-                    onClick = { sortMenuExpanded = true }
-                )
-                DropdownMenu(
-                    expanded = sortMenuExpanded,
-                    onDismissRequest = { sortMenuExpanded = false },
-                    modifier = Modifier.background(CommanderColors.BgCard)
-                ) {
-                    SortField.entries.forEach { field ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    field.label + if (activePaneState.sortField == field) {
-                                        if (activePaneState.sortAscending) "  ▲" else "  ▼"
-                                    } else "",
-                                    color = if (activePaneState.sortField == field) CommanderColors.AccentCyan else CommanderColors.TextPrimary,
-                                    fontSize = 13.sp
-                                )
-                            },
-                            onClick = {
-                                vm.setSort(field)
-                                sortMenuExpanded = false
-                            }
-                        )
-                    }
-                }
-            }
-
-            CommandBarButton(
-                icon = if (viewMode == ViewMode.GRID) Icons.Default.ViewList else Icons.Default.GridView,
-                label = if (viewMode == ViewMode.GRID) "List" else "Grid",
-                active = viewMode == ViewMode.GRID,
-                onClick = { vm.toggleViewMode() }
-            )
-
-            ToolbarDivider()
-
-            CommandBarButton(
-                icon = Icons.Default.VerticalSplit,
-                label = "Dual",
-                active = dualPane,
-                onClick = { vm.toggleDualPane() }
-            )
-            CommandBarButton(
-                icon = Icons.Default.ViewSidebar,
-                label = "Details",
-                active = showPreview,
-                onClick = { vm.togglePreview() }
-            )
-
-            ToolbarDivider()
-
-            CommandBarButton(
-                icon = Icons.Default.PushPin,
-                tint = if (!activePaneState.isInsideZip && activePaneState.currentPath in pinnedPaths) CommanderColors.AccentAmber else CommanderColors.TextSecondary,
-                active = !activePaneState.isInsideZip && activePaneState.currentPath in pinnedPaths,
-                onClick = { vm.togglePinCurrentFolder() }
-            )
-            CommandBarButton(
-                icon = if (showHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                tint = if (showHidden) CommanderColors.AccentCyan else CommanderColors.TextSecondary,
-                active = showHidden,
-                onClick = { vm.toggleShowHidden() }
-            )
-
-            ToolbarDivider()
-
-            Box {
-                CommandBarButton(
-                    icon = Icons.Default.Palette,
-                    onClick = { themeMenuExpanded = true }
-                )
-                DropdownMenu(
-                    expanded = themeMenuExpanded,
-                    onDismissRequest = { themeMenuExpanded = false },
-                    modifier = Modifier.background(CommanderColors.BgCard)
-                ) {
-                    AppTheme.entries.forEach { theme ->
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(12.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(theme.swatch)
-                                    )
-                                    Text(
-                                        text = theme.label + if (currentTheme == theme) "  ✓" else "",
-                                        color = if (currentTheme == theme) CommanderColors.AccentCyan else CommanderColors.TextPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (currentTheme == theme) FontWeight.SemiBold else FontWeight.Normal
-                                    )
-                                }
-                            },
-                            onClick = {
-                                vm.setAppTheme(theme)
-                                themeMenuExpanded = false
-                            }
-                        )
-                    }
-                }
-            }
-        }
-        HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
-
-        // 3. Address Bar & Search
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .background(CommanderColors.BgAddressBar)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            val canBack = activePaneState.historyBack.isNotEmpty() || activePaneState.isInsideZip
-            val canForward = activePaneState.historyForward.isNotEmpty() && !activePaneState.isInsideZip
-
-            IconButton(
-                onClick = { vm.navigateBack(activeSide) },
-                enabled = canBack,
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = if (canBack) CommanderColors.TextPrimary else CommanderColors.TextMuted.copy(alpha = 0.5f),
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            IconButton(
-                onClick = { vm.navigateForward(activeSide) },
-                enabled = canForward,
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = "Forward",
-                    tint = if (canForward) CommanderColors.TextPrimary else CommanderColors.TextMuted.copy(alpha = 0.5f),
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            IconButton(
-                onClick = { vm.goUp(activeSide) },
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(
-                    Icons.Default.ArrowUpward,
-                    contentDescription = "Up",
-                    tint = CommanderColors.TextPrimary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            IconButton(
-                onClick = { vm.refreshAll() },
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(
-                    Icons.Default.Refresh,
-                    contentDescription = "Refresh",
-                    tint = CommanderColors.TextPrimary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-
-            Spacer(Modifier.width(4.dp))
-
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(CommanderColors.BgInput)
-                    .border(
-                        width = 1.dp,
-                        color = if (activePaneState.isInsideZip) CommanderColors.AccentAmber.copy(alpha = 0.7f) else CommanderColors.Border,
-                        shape = RoundedCornerShape(6.dp)
-                    )
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = if (activePaneState.isInsideZip) Icons.Default.Archive else Icons.Default.Folder,
-                    contentDescription = null,
-                    tint = if (activePaneState.isInsideZip) CommanderColors.AccentAmber else CommanderColors.AccentCyan,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-
-                if (activePaneState.isInsideZip) {
-                    Text(
-                        text = "${File(activePaneState.activeZipPath ?: "").name}${if (activePaneState.zipSubPath.isNotEmpty()) "  ›  ${activePaneState.zipSubPath}" else ""}",
-                        color = CommanderColors.AccentAmber,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
-                    )
-                } else {
-                    val rel = activePaneState.currentPath.removePrefix(vm.rootPath)
-                    val crumbs = if (activePaneState.currentPath.startsWith(vm.rootPath)) {
-                        listOf("Internal" to vm.rootPath) + rel.split('/')
-                            .filter { it.isNotEmpty() }
-                            .runningFold("" to vm.rootPath) { acc, seg ->
-                                seg to "${acc.second}/$seg"
-                            }
-                            .drop(1)
-                    } else {
-                        val parts = activePaneState.currentPath.split('/').filter { it.isNotEmpty() }
-                        parts.runningFold("" to "") { acc, seg -> seg to "${acc.second}/$seg" }.drop(1)
-                    }
-
-                    crumbs.forEachIndexed { idx, (label, path) ->
-                        if (idx > 0) {
-                            Icon(
-                                Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                tint = CommanderColors.TextMuted,
-                                modifier = Modifier.padding(horizontal = 3.dp).size(14.dp)
-                            )
-                        }
-                        Text(
-                            text = label,
-                            color = if (idx == crumbs.lastIndex) CommanderColors.TextPrimary else CommanderColors.TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = if (idx == crumbs.lastIndex) FontWeight.Medium else FontWeight.Normal,
-                            maxLines = 1,
-                            modifier = Modifier.clickable { vm.navigateTo(activeSide, path) }
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.width(6.dp))
-
-            Row(
-                modifier = Modifier
-                    .width(210.dp)
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(CommanderColors.BgInput)
-                    .border(1.dp, CommanderColors.Border, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Default.Search,
-                    contentDescription = "Search",
-                    tint = CommanderColors.TextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                BasicTextField(
-                    value = activePaneState.searchQuery,
-                    onValueChange = { vm.setSearchQuery(activeSide, it) },
-                    singleLine = true,
-                    textStyle = TextStyle(color = CommanderColors.TextPrimary, fontSize = 12.sp),
-                    cursorBrush = SolidColor(CommanderColors.AccentCyan),
-                    decorationBox = { inner ->
-                        if (activePaneState.searchQuery.isEmpty()) {
-                            Text(
-                                "Search $activeFolderName",
-                                color = CommanderColors.TextMuted,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        inner()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                if (activePaneState.searchQuery.isNotEmpty()) {
-                    Icon(
-                        Icons.Default.Close,
-                        contentDescription = "Clear search",
-                        tint = CommanderColors.TextMuted,
-                        modifier = Modifier
-                            .padding(end = 6.dp)
-                            .size(14.dp)
-                            .clickable { vm.setSearchQuery(activeSide, "") }
-                    )
-                }
-                Icon(
-                    Icons.Default.AccountTree,
-                    contentDescription = "Search subfolders",
-                    tint = if (recursiveSearch) CommanderColors.AccentCyan else CommanderColors.TextMuted,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clickable { vm.toggleRecursiveSearch() }
-                )
-            }
-        }
-        HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
-
-        operation?.let { op ->
-            OperationProgressBar(op.title, op.currentFile, op.done, op.total)
-        }
-
-        // 4. Main Workspace
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
+                .fillMaxSize()
+                .background(CommanderColors.BgRoot)
         ) {
             val compactSidebar = dualPane && showPreview
             val sidebarWidth by animateDpAsState(
-                targetValue = if (compactSidebar) 50.dp else 164.dp,
+                targetValue = if (compactSidebar) 52.dp else 200.dp,
                 label = "sidebarWidth"
             )
+
+            // Full-height macOS Finder-style Sidebar
             SidebarNavigationPane(
                 bookmarks = bookmarks,
                 currentPath = activePaneState.currentPath,
                 isInsideZip = activePaneState.isInsideZip,
                 compact = compactSidebar,
+                headerContent = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = if (compactSidebar) Arrangement.Center else Arrangement.Start,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = if (compactSidebar) 0.dp else 4.dp, vertical = 4.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.dx_archiver_logo),
+                            contentDescription = "Dx Archiver",
+                            modifier = Modifier.size(24.dp).clip(RoundedCornerShape(6.dp))
+                        )
+                        if (!compactSidebar) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Dx Archiver",
+                                color = CommanderColors.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                },
                 onNavigate = { vm.navigateTo(activeSide, it) },
                 modifier = Modifier.width(sidebarWidth)
             )
@@ -847,208 +385,673 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 modifier = Modifier
                     .width(1.dp)
                     .fillMaxHeight()
-                    .background(CommanderColors.BorderSubtle)
+                    .background(CommanderColors.Border)
             )
 
-            if (dualPane) {
+            // Right Main Area: Finder Toolbar + Segmented Tabs + Content + Bottom Path Bar
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(CommanderColors.BgPane)
+            ) {
+                // 1. Clean Finder Top Toolbar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .background(CommanderColors.BgRibbon)
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    val canBack = activePaneState.historyBack.isNotEmpty() || activePaneState.isInsideZip
+                    val canForward = activePaneState.historyForward.isNotEmpty() && !activePaneState.isInsideZip
+
+                    IconButton(
+                        onClick = { vm.navigateBack(activeSide) },
+                        enabled = canBack,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = if (canBack) CommanderColors.TextPrimary else CommanderColors.TextMuted.copy(alpha = 0.45f),
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { vm.navigateForward(activeSide) },
+                        enabled = canForward,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Forward",
+                            tint = if (canForward) CommanderColors.TextPrimary else CommanderColors.TextMuted.copy(alpha = 0.45f),
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { vm.goUp(activeSide) },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.ArrowUpward,
+                            contentDescription = "Up",
+                            tint = CommanderColors.TextPrimary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (activePaneState.isInsideZip) File(activePaneState.activeZipPath ?: "").name else activeFolderName,
+                        color = if (activePaneState.isInsideZip) CommanderColors.AccentAmber else CommanderColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        Box {
+                            CommandBarButton(
+                                icon = Icons.Default.CreateNewFolder,
+                                tint = CommanderColors.TextSecondary,
+                                enabled = !activePaneState.isInsideZip,
+                                onClick = { newMenuExpanded = true }
+                            )
+                            DropdownMenu(
+                                expanded = newMenuExpanded,
+                                onDismissRequest = { newMenuExpanded = false },
+                                modifier = Modifier.background(CommanderColors.BgCard)
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("New Folder", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    onClick = { newMenuExpanded = false; activeDialog = CommanderDialog.NewFolder }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("New Text File", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    onClick = { newMenuExpanded = false; activeDialog = CommanderDialog.NewFile }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "Paste",
+                                            color = if (clipboard != null) CommanderColors.AccentCyan else CommanderColors.TextMuted,
+                                            fontSize = 13.sp
+                                        )
+                                    },
+                                    enabled = clipboard != null,
+                                    onClick = { newMenuExpanded = false; vm.pasteClipboard() }
+                                )
+                            }
+                        }
+
+                        CommandBarButton(
+                            icon = if (viewMode == ViewMode.GRID) Icons.Default.GridView else Icons.Default.ViewList,
+                            tint = CommanderColors.TextPrimary,
+                            active = false,
+                            onClick = { vm.toggleViewMode() }
+                        )
+
+                        Box {
+                            CommandBarButton(
+                                icon = Icons.Default.SwapVert,
+                                tint = CommanderColors.TextSecondary,
+                                onClick = { sortMenuExpanded = true }
+                            )
+                            DropdownMenu(
+                                expanded = sortMenuExpanded,
+                                onDismissRequest = { sortMenuExpanded = false },
+                                modifier = Modifier.background(CommanderColors.BgCard)
+                            ) {
+                                SortField.entries.forEach { field ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                field.label + if (activePaneState.sortField == field) {
+                                                    if (activePaneState.sortAscending) "  ▲" else "  ▼"
+                                                } else "",
+                                                color = if (activePaneState.sortField == field) CommanderColors.AccentCyan else CommanderColors.TextPrimary,
+                                                fontSize = 13.sp
+                                            )
+                                        },
+                                        onClick = {
+                                            vm.setSort(field)
+                                            sortMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        CommandBarButton(
+                            icon = Icons.Default.VerticalSplit,
+                            tint = if (dualPane) CommanderColors.AccentCyan else CommanderColors.TextSecondary,
+                            active = dualPane,
+                            onClick = { vm.toggleDualPane() }
+                        )
+                        CommandBarButton(
+                            icon = Icons.Default.ViewSidebar,
+                            tint = if (showPreview) CommanderColors.AccentCyan else CommanderColors.TextSecondary,
+                            active = showPreview,
+                            onClick = { vm.togglePreview() }
+                        )
+
+                        Box {
+                            CommandBarButton(
+                                icon = Icons.Default.Palette,
+                                tint = CommanderColors.TextSecondary,
+                                onClick = { themeMenuExpanded = true }
+                            )
+                            DropdownMenu(
+                                expanded = themeMenuExpanded,
+                                onDismissRequest = { themeMenuExpanded = false },
+                                modifier = Modifier.background(CommanderColors.BgCard)
+                            ) {
+                                AppTheme.entries.forEach { theme ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(12.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(theme.swatch)
+                                                )
+                                                Text(
+                                                    text = theme.label + if (currentTheme == theme) "  ✓" else "",
+                                                    color = if (currentTheme == theme) CommanderColors.AccentCyan else CommanderColors.TextPrimary,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (currentTheme == theme) FontWeight.SemiBold else FontWeight.Normal
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            vm.setAppTheme(theme)
+                                            themeMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        Box {
+                            CommandBarButton(
+                                icon = Icons.Default.MoreVert,
+                                tint = CommanderColors.TextSecondary,
+                                onClick = { moreMenuExpanded = true }
+                            )
+                            DropdownMenu(
+                                expanded = moreMenuExpanded,
+                                onDismissRequest = { moreMenuExpanded = false },
+                                modifier = Modifier.background(CommanderColors.BgCard)
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Copy", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    enabled = !activePaneState.isInsideZip,
+                                    onClick = { moreMenuExpanded = false; vm.copyToClipboard(ClipboardMode.COPY) }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Cut", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    enabled = !activePaneState.isInsideZip,
+                                    onClick = { moreMenuExpanded = false; vm.copyToClipboard(ClipboardMode.CUT) }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Paste", color = if (clipboard != null) CommanderColors.AccentCyan else CommanderColors.TextMuted, fontSize = 13.sp) },
+                                    enabled = clipboard != null && !activePaneState.isInsideZip,
+                                    onClick = { moreMenuExpanded = false; vm.pasteClipboard() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Rename / Batch Rename", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    enabled = !activePaneState.isInsideZip,
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        val targets = vm.getTargetEntries()
+                                        when {
+                                            targets.size > 1 -> activeDialog = CommanderDialog.BatchRename(targets.size, targets.first().name, targets.first().isDirectory)
+                                            targets.size == 1 -> activeDialog = CommanderDialog.Rename(targets.first().name)
+                                        }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Delete / Move to Trash", color = CommanderColors.AccentRed, fontSize = 13.sp) },
+                                    enabled = !activePaneState.isInsideZip,
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        val targets = vm.getTargetEntries()
+                                        if (targets.isNotEmpty()) {
+                                            activeDialog = CommanderDialog.DeleteConfirm(targets.size, targets.first().name, vm.isInsideTrash(activePaneState.currentPath))
+                                        }
+                                    }
+                                )
+                                HorizontalDivider(color = CommanderColors.BorderSubtle)
+                                DropdownMenuItem(
+                                    text = { Text("Create Archive (ZIP / TAR.GZ)", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    enabled = !activePaneState.isInsideZip,
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        val targets = vm.getTargetEntries()
+                                        if (targets.isNotEmpty()) {
+                                            val defaultName = if (targets.size == 1) targets.first().name.substringBeforeLast('.') else "archive"
+                                            activeDialog = CommanderDialog.CreateZip(defaultName)
+                                        }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Extract Archive", color = CommanderColors.AccentGreen, fontSize = 13.sp) },
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        val archiveName = if (activePaneState.isInsideZip) {
+                                            File(activePaneState.activeZipPath ?: "").name
+                                        } else {
+                                            vm.getTargetEntries().firstOrNull { Formatters.isSupportedArchive(it.name) }?.name
+                                        }
+                                        if (archiveName != null) activeDialog = CommanderDialog.ExtractZip(archiveName)
+                                    }
+                                )
+                                HorizontalDivider(color = CommanderColors.BorderSubtle)
+                                DropdownMenuItem(
+                                    text = { Text(if (!activePaneState.isInsideZip && activePaneState.currentPath in pinnedPaths) "Unpin Folder" else "Pin Folder", color = CommanderColors.AccentAmber, fontSize = 13.sp) },
+                                    enabled = !activePaneState.isInsideZip,
+                                    onClick = { moreMenuExpanded = false; vm.togglePinCurrentFolder() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (showHidden) "Hide Hidden Files" else "Show Hidden Files", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    onClick = { moreMenuExpanded = false; vm.toggleShowHidden() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Refresh", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    onClick = { moreMenuExpanded = false; vm.refreshAll() }
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.width(6.dp))
+
+                    // Finder-style rounded search box with recursive subfolder toggle
+                    Row(
+                        modifier = Modifier
+                            .width(178.dp)
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(CommanderColors.BgInput)
+                            .border(1.dp, CommanderColors.BorderSubtle, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = "Search",
+                            tint = CommanderColors.TextMuted,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        BasicTextField(
+                            value = activePaneState.searchQuery,
+                            onValueChange = { vm.setSearchQuery(activeSide, it) },
+                            singleLine = true,
+                            textStyle = TextStyle(color = CommanderColors.TextPrimary, fontSize = 12.sp),
+                            cursorBrush = SolidColor(CommanderColors.AccentCyan),
+                            decorationBox = { inner ->
+                                if (activePaneState.searchQuery.isEmpty()) {
+                                    Text(
+                                        "Search",
+                                        color = CommanderColors.TextMuted,
+                                        fontSize = 12.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                                inner()
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (activePaneState.searchQuery.isNotEmpty()) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Clear search",
+                                tint = CommanderColors.TextMuted,
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .size(13.dp)
+                                    .clickable { vm.setSearchQuery(activeSide, "") }
+                            )
+                        }
+                        Icon(
+                            Icons.Default.AccountTree,
+                            contentDescription = "Search subfolders",
+                            tint = if (recursiveSearch) CommanderColors.AccentCyan else CommanderColors.TextMuted,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clickable { vm.toggleRecursiveSearch() }
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = CommanderColors.Border, thickness = 1.dp)
+
+                // 2. Full-width macOS Finder Segmented Tab Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(30.dp)
+                        .background(CommanderColors.BgTabInactive),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    tabs.forEachIndexed { idx, tab ->
+                        val selected = tab.id == activeTabId
+                        if (idx > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .fillMaxHeight()
+                                    .background(CommanderColors.Border)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(if (selected) CommanderColors.BgTabActive else CommanderColors.BgTabInactive)
+                                .clickable { vm.selectTab(tab.id) }
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = tab.title,
+                                color = if (selected) CommanderColors.TextPrimary else CommanderColors.TextSecondary,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (tabs.size > 1 && selected) {
+                                Spacer(Modifier.width(6.dp))
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Close tab",
+                                    tint = CommanderColors.TextMuted,
+                                    modifier = Modifier
+                                        .size(13.dp)
+                                        .clickable { vm.closeTab(tab.id) }
+                                )
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .fillMaxHeight()
+                            .background(CommanderColors.Border)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(30.dp)
+                            .fillMaxHeight()
+                            .background(CommanderColors.BgTabInactive)
+                            .clickable { vm.addTab() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "New Tab",
+                            tint = CommanderColors.TextSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+                HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
+
+                operation?.let { op ->
+                    OperationProgressBar(op.title, op.currentFile, op.done, op.total)
+                }
+
+                // 3. Main Content Workspace
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight()
-                        .background(CommanderColors.BgRoot)
-                        .padding(6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .fillMaxWidth()
                 ) {
-                    FilePanePanel(
-                        pane = leftPane,
-                        isActive = activeSide == PaneSide.LEFT,
-                        showPaneLabel = true,
-                        viewMode = viewMode,
-                        pinnedPaths = pinnedPaths,
-                        isInsideTrash = vm.isInsideTrash(leftPane.currentPath),
-                        contextCallbacks = contextCallbacks,
-                        onActivate = { vm.setActivePane(PaneSide.LEFT) },
-                        onUp = { vm.goUp(PaneSide.LEFT) },
-                        onSortClick = {
-                            vm.setActivePane(PaneSide.LEFT)
-                            vm.setSort(it)
-                        },
-                        onEntryClick = { entry, idx ->
-                            vm.onEntryClicked(PaneSide.LEFT, entry, idx, ctrlHeld, shiftHeld)
-                        },
-                        onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(PaneSide.LEFT, entry) },
-                        onToggleSelect = { entry, idx -> vm.toggleSelectEntry(PaneSide.LEFT, entry, idx) },
-                        onContextFocus = { entry, idx -> vm.focusForContextMenu(PaneSide.LEFT, entry, idx) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilePanePanel(
-                        pane = rightPane,
-                        isActive = activeSide == PaneSide.RIGHT,
-                        showPaneLabel = true,
-                        viewMode = viewMode,
-                        pinnedPaths = pinnedPaths,
-                        isInsideTrash = vm.isInsideTrash(rightPane.currentPath),
-                        contextCallbacks = contextCallbacks,
-                        onActivate = { vm.setActivePane(PaneSide.RIGHT) },
-                        onUp = { vm.goUp(PaneSide.RIGHT) },
-                        onSortClick = {
-                            vm.setActivePane(PaneSide.RIGHT)
-                            vm.setSort(it)
-                        },
-                        onEntryClick = { entry, idx ->
-                            vm.onEntryClicked(PaneSide.RIGHT, entry, idx, ctrlHeld, shiftHeld)
-                        },
-                        onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(PaneSide.RIGHT, entry) },
-                        onToggleSelect = { entry, idx -> vm.toggleSelectEntry(PaneSide.RIGHT, entry, idx) },
-                        onContextFocus = { entry, idx -> vm.focusForContextMenu(PaneSide.RIGHT, entry, idx) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            } else {
-                val singlePane = if (activeSide == PaneSide.LEFT) leftPane else rightPane
-                FilePanePanel(
-                    pane = singlePane,
-                    isActive = true,
-                    showPaneLabel = false,
-                    viewMode = viewMode,
-                    pinnedPaths = pinnedPaths,
-                    isInsideTrash = vm.isInsideTrash(singlePane.currentPath),
-                    contextCallbacks = contextCallbacks,
-                    onActivate = { vm.setActivePane(singlePane.side) },
-                    onUp = { vm.goUp(singlePane.side) },
-                    onSortClick = { vm.setSort(it) },
-                    onEntryClick = { entry, idx ->
-                        vm.onEntryClicked(singlePane.side, entry, idx, ctrlHeld, shiftHeld)
-                    },
-                    onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(singlePane.side, entry) },
-                    onToggleSelect = { entry, idx -> vm.toggleSelectEntry(singlePane.side, entry, idx) },
-                    onContextFocus = { entry, idx -> vm.focusForContextMenu(singlePane.side, entry, idx) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            val density = LocalDensity.current
-            AnimatedVisibility(
-                visible = showPreview,
-                enter = fadeIn() + expandHorizontally(),
-                exit = fadeOut() + shrinkHorizontally()
-            ) {
-                var isDraggingDivider by remember { mutableStateOf(false) }
-                Row(modifier = Modifier.fillMaxHeight()) {
-                    // Resizable drag divider
-                    Box(
-                        modifier = Modifier
-                            .width(5.dp)
-                            .fillMaxHeight()
-                            .background(if (isDraggingDivider) CommanderColors.AccentCyan.copy(alpha = 0.55f) else Color.Transparent)
-                            .pointerInput(Unit) {
-                                detectHorizontalDragGestures(
-                                    onDragStart = { isDraggingDivider = true },
-                                    onDragEnd = { isDraggingDivider = false },
-                                    onDragCancel = { isDraggingDivider = false },
-                                    onHorizontalDrag = { _, dragAmount ->
-                                        val deltaDp = with(density) { dragAmount.toDp().value }
-                                        previewWidthDp = (previewWidthDp - deltaDp).coerceIn(210f, 440f)
-                                    }
-                                )
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
+                    if (dualPane) {
+                        Row(
                             modifier = Modifier
-                                .width(1.dp)
+                                .weight(1f)
                                 .fillMaxHeight()
-                                .background(if (isDraggingDivider) CommanderColors.AccentCyan else CommanderColors.BorderSubtle)
+                                .background(CommanderColors.BgRoot)
+                                .padding(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilePanePanel(
+                                pane = leftPane,
+                                isActive = activeSide == PaneSide.LEFT,
+                                showPaneLabel = true,
+                                viewMode = viewMode,
+                                pinnedPaths = pinnedPaths,
+                                isInsideTrash = vm.isInsideTrash(leftPane.currentPath),
+                                contextCallbacks = contextCallbacks,
+                                onActivate = { vm.setActivePane(PaneSide.LEFT) },
+                                onUp = { vm.goUp(PaneSide.LEFT) },
+                                onSortClick = {
+                                    vm.setActivePane(PaneSide.LEFT)
+                                    vm.setSort(it)
+                                },
+                                onEntryClick = { entry, idx ->
+                                    vm.onEntryClicked(PaneSide.LEFT, entry, idx, ctrlHeld, shiftHeld)
+                                },
+                                onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(PaneSide.LEFT, entry) },
+                                onToggleSelect = { entry, idx -> vm.toggleSelectEntry(PaneSide.LEFT, entry, idx) },
+                                onContextFocus = { entry, idx -> vm.focusForContextMenu(PaneSide.LEFT, entry, idx) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilePanePanel(
+                                pane = rightPane,
+                                isActive = activeSide == PaneSide.RIGHT,
+                                showPaneLabel = true,
+                                viewMode = viewMode,
+                                pinnedPaths = pinnedPaths,
+                                isInsideTrash = vm.isInsideTrash(rightPane.currentPath),
+                                contextCallbacks = contextCallbacks,
+                                onActivate = { vm.setActivePane(PaneSide.RIGHT) },
+                                onUp = { vm.goUp(PaneSide.RIGHT) },
+                                onSortClick = {
+                                    vm.setActivePane(PaneSide.RIGHT)
+                                    vm.setSort(it)
+                                },
+                                onEntryClick = { entry, idx ->
+                                    vm.onEntryClicked(PaneSide.RIGHT, entry, idx, ctrlHeld, shiftHeld)
+                                },
+                                onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(PaneSide.RIGHT, entry) },
+                                onToggleSelect = { entry, idx -> vm.toggleSelectEntry(PaneSide.RIGHT, entry, idx) },
+                                onContextFocus = { entry, idx -> vm.focusForContextMenu(PaneSide.RIGHT, entry, idx) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    } else {
+                        val singlePane = if (activeSide == PaneSide.LEFT) leftPane else rightPane
+                        FilePanePanel(
+                            pane = singlePane,
+                            isActive = true,
+                            showPaneLabel = false,
+                            viewMode = viewMode,
+                            pinnedPaths = pinnedPaths,
+                            isInsideTrash = vm.isInsideTrash(singlePane.currentPath),
+                            contextCallbacks = contextCallbacks,
+                            onActivate = { vm.setActivePane(singlePane.side) },
+                            onUp = { vm.goUp(singlePane.side) },
+                            onSortClick = { vm.setSort(it) },
+                            onEntryClick = { entry, idx ->
+                                vm.onEntryClicked(singlePane.side, entry, idx, ctrlHeld, shiftHeld)
+                            },
+                            onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(singlePane.side, entry) },
+                            onToggleSelect = { entry, idx -> vm.toggleSelectEntry(singlePane.side, entry, idx) },
+                            onContextFocus = { entry, idx -> vm.focusForContextMenu(singlePane.side, entry, idx) },
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                    val folderEntries = activePaneState.entries.filter { it.category != FileCategory.PARENT }
-                    PreviewInspectorPanel(
-                        preview = preview,
-                        folderName = activeFolderName,
-                        folderItemCount = folderEntries.size,
-                        folderTotalBytes = folderEntries.filterNot { it.isDirectory }.sumOf { it.sizeBytes },
-                        isInsideTrash = vm.isInsideTrash(activePaneState.currentPath),
-                        fileHashes = fileHashes,
-                        isComputingHash = isComputingHash,
-                        onOpenExternal = { vm.smartOpen(it) },
-                        onEditText = { activeDialog = CommanderDialog.TextEditor(it.path, it.name) },
-                        onRestore = { vm.restoreSelectedFromTrash(it) },
-                        onComputeHash = { vm.computeHashesFor(it) },
-                        onCopyText = { label, value -> vm.copyTextToClipboard(label, value) },
-                        onEnterZip = { vm.enterZip(activeSide, it.path, "") },
-                        onExtractOpposite = {
-                            vm.extractSelectedTo(toOpposite = dualPane)
-                        },
-                        onCopyPath = { vm.copyPathToClipboard(it.path) },
-                        modifier = Modifier.width(previewWidthDp.dp)
+
+                    val density = LocalDensity.current
+                    AnimatedVisibility(
+                        visible = showPreview,
+                        enter = fadeIn() + expandHorizontally(),
+                        exit = fadeOut() + shrinkHorizontally()
+                    ) {
+                        var isDraggingDivider by remember { mutableStateOf(false) }
+                        Row(modifier = Modifier.fillMaxHeight()) {
+                            Box(
+                                modifier = Modifier
+                                    .width(5.dp)
+                                    .fillMaxHeight()
+                                    .background(if (isDraggingDivider) CommanderColors.AccentCyan.copy(alpha = 0.55f) else Color.Transparent)
+                                    .pointerInput(Unit) {
+                                        detectHorizontalDragGestures(
+                                            onDragStart = { isDraggingDivider = true },
+                                            onDragEnd = { isDraggingDivider = false },
+                                            onDragCancel = { isDraggingDivider = false },
+                                            onHorizontalDrag = { _, dragAmount ->
+                                                val deltaDp = with(density) { dragAmount.toDp().value }
+                                                previewWidthDp = (previewWidthDp - deltaDp).coerceIn(210f, 440f)
+                                            }
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .fillMaxHeight()
+                                        .background(if (isDraggingDivider) CommanderColors.AccentCyan else CommanderColors.BorderSubtle)
+                                )
+                            }
+                            val folderEntries = activePaneState.entries.filter { it.category != FileCategory.PARENT }
+                            PreviewInspectorPanel(
+                                preview = preview,
+                                folderName = activeFolderName,
+                                folderItemCount = folderEntries.size,
+                                folderTotalBytes = folderEntries.filterNot { it.isDirectory }.sumOf { it.sizeBytes },
+                                isInsideTrash = vm.isInsideTrash(activePaneState.currentPath),
+                                fileHashes = fileHashes,
+                                isComputingHash = isComputingHash,
+                                onOpenExternal = { vm.smartOpen(it) },
+                                onEditText = { activeDialog = CommanderDialog.TextEditor(it.path, it.name) },
+                                onRestore = { vm.restoreSelectedFromTrash(it) },
+                                onComputeHash = { vm.computeHashesFor(it) },
+                                onCopyText = { label, value -> vm.copyTextToClipboard(label, value) },
+                                onEnterZip = { vm.enterZip(activeSide, it.path, "") },
+                                onExtractOpposite = { vm.extractSelectedTo(toOpposite = dualPane) },
+                                onCopyPath = { vm.copyPathToClipboard(it.path) },
+                                modifier = Modifier.width(previewWidthDp.dp)
+                            )
+                        }
+                    }
+                }
+
+                // 4. Finder Bottom Status & Path Bar
+                HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(30.dp)
+                        .background(CommanderColors.BgAddressBar)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Visibility,
+                        contentDescription = "Toggle details preview",
+                        tint = if (showPreview) CommanderColors.AccentCyan else CommanderColors.TextMuted,
+                        modifier = Modifier.size(15.dp).clickable { vm.togglePreview() }
+                    )
+                    Icon(
+                        Icons.Default.Fingerprint,
+                        contentDescription = "Compute hash",
+                        tint = CommanderColors.TextMuted,
+                        modifier = Modifier.size(15.dp).clickable {
+                            vm.getTargetEntries().firstOrNull()?.let {
+                                if (!showPreview) vm.togglePreview()
+                                vm.computeHashesFor(it)
+                            }
+                        }
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (activePaneState.isInsideZip) {
+                            Text(
+                                text = "${File(activePaneState.activeZipPath ?: "").name}${if (activePaneState.zipSubPath.isNotEmpty()) " › ${activePaneState.zipSubPath}" else ""}",
+                                color = CommanderColors.AccentAmber,
+                                fontSize = 11.sp,
+                                maxLines = 1
+                            )
+                        } else {
+                            val rel = activePaneState.currentPath.removePrefix(vm.rootPath)
+                            val crumbs = if (activePaneState.currentPath.startsWith(vm.rootPath)) {
+                                listOf("Internal" to vm.rootPath) + rel.split('/')
+                                    .filter { it.isNotEmpty() }
+                                    .runningFold("" to vm.rootPath) { acc, seg -> seg to "${acc.second}/$seg" }
+                                    .drop(1)
+                            } else {
+                                val parts = activePaneState.currentPath.split('/').filter { it.isNotEmpty() }
+                                parts.runningFold("" to "") { acc, seg -> seg to "${acc.second}/$seg" }.drop(1)
+                            }
+                            crumbs.forEachIndexed { idx, (label, path) ->
+                                if (idx > 0) {
+                                    Icon(
+                                        Icons.Default.ChevronRight,
+                                        contentDescription = null,
+                                        tint = CommanderColors.TextMuted,
+                                        modifier = Modifier.padding(horizontal = 2.dp).size(12.dp)
+                                    )
+                                }
+                                Text(
+                                    text = label,
+                                    color = if (idx == crumbs.lastIndex) CommanderColors.TextPrimary else CommanderColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    modifier = Modifier.clickable { vm.navigateTo(activeSide, path) }
+                                )
+                            }
+                        }
+                    }
+
+                    val realCount = activePaneState.visibleEntries.count { it.category != FileCategory.PARENT }
+                    val selCount = activePaneState.selectedPaths.size
+                    val infoText = buildString {
+                        append("$realCount items")
+                        if (selCount > 0) append(" ($selCount selected)")
+                        else if (statusBanner.isNotBlank() && statusBanner != "Ready") append(" · $statusBanner")
+                        append(" · ${Formatters.formatSize(storageStats.freeBytes)} free")
+                    }
+                    Text(
+                        text = infoText,
+                        color = CommanderColors.TextSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    LinearProgressIndicator(
+                        progress = { storageStats.usedFraction },
+                        modifier = Modifier.width(56.dp).height(4.dp).clip(RoundedCornerShape(2.dp)),
+                        color = if (storageStats.usedFraction > 0.9f) CommanderColors.AccentRed else CommanderColors.AccentCyan,
+                        trackColor = CommanderColors.Border
                     )
                 }
-            }
-        }
-
-        // 5. Status Bar
-        HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(28.dp)
-                .background(CommanderColors.BgRibbon)
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            val realCount = activePaneState.visibleEntries.count { it.category != FileCategory.PARENT }
-            val selEntries = activePaneState.entries.filter { it.path in activePaneState.selectedPaths }
-            val selCount = selEntries.size
-            val selBytes = selEntries.sumOf { it.sizeBytes }
-
-            val leftStatus = buildString {
-                append("$realCount items")
-                if (selCount > 0) {
-                    append("   |   $selCount selected (${Formatters.formatSize(selBytes)})")
-                } else if (statusBanner.isNotBlank() && statusBanner != "Ready") {
-                    append("   |   $statusBanner")
-                }
-            }
-
-            Text(
-                text = leftStatus,
-                color = CommanderColors.TextSecondary,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-
-            clipboard?.let { clip ->
-                val badgeColor = if (clip.mode == ClipboardMode.CUT) CommanderColors.AccentAmber else CommanderColors.AccentCyan
-                Text(
-                    text = "${clip.mode.name}: ${clip.sourcePaths.size}",
-                    color = badgeColor,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(badgeColor.copy(alpha = 0.14f))
-                        .padding(horizontal = 6.dp, vertical = 1.dp)
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Internal: ${Formatters.formatSize(storageStats.freeBytes)} free of ${Formatters.formatSize(storageStats.totalBytes)}",
-                    color = CommanderColors.TextSecondary,
-                    fontSize = 11.sp
-                )
-                LinearProgressIndicator(
-                    progress = { storageStats.usedFraction },
-                    modifier = Modifier.width(68.dp).height(5.dp).clip(RoundedCornerShape(3.dp)),
-                    color = if (storageStats.usedFraction > 0.9f) CommanderColors.AccentRed else CommanderColors.AccentCyan,
-                    trackColor = CommanderColors.Border
-                )
             }
         }
     }
