@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Left pane -->
+    <path
+        android:fillColor="#1E293B"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="2.5"
+        android:pathData="M24,30h27v48h-27z" />
+    <!-- Right pane -->
+    <path
+        android:fillColor="#1E293B"
+        android:strokeColor="#22C55E"
+        android:strokeWidth="2.5"
+        android:pathData="M57,30h27v48h-27z" />
+    <!-- Folder tab left -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M29,39h10l2,3h5v10h-17z" />
+    <!-- Archive badge right -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M62,39h17v13h-17z" />
+    <!-- Center transfer arrows -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M45,62h18v3h-18z" />
+</vector>

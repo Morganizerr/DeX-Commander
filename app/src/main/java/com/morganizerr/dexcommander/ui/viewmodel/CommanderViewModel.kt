@@ -1,0 +1,686 @@
+package com.morganizerr.dexcommander.ui.viewmodel
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.morganizerr.dexcommander.core.CommanderPrefs
+import com.morganizerr.dexcommander.core.FileOperations
+import com.morganizerr.dexcommander.core.Formatters
+import com.morganizerr.dexcommander.model.ClipboardMode
+import com.morganizerr.dexcommander.model.ClipboardState
+import com.morganizerr.dexcommander.model.FileCategory
+import com.morganizerr.dexcommander.model.FileEntry
+import com.morganizerr.dexcommander.model.OperationStatus
+import com.morganizerr.dexcommander.model.PaneSide
+import com.morganizerr.dexcommander.model.PaneState
+import com.morganizerr.dexcommander.model.PreviewContent
+import com.morganizerr.dexcommander.model.PreviewState
+import com.morganizerr.dexcommander.model.QuickBookmark
+import com.morganizerr.dexcommander.model.SortField
+import com.morganizerr.dexcommander.model.StorageStats
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class CommanderViewModel(application: Application) : AndroidViewModel(application) {
+    private val prefs = CommanderPrefs(application)
+    private val rootPath = FileOperations.defaultRootPath
+
+    private val _leftPane = MutableStateFlow(
+        PaneState(
+            side = PaneSide.LEFT,
+            currentPath = validStartPath(prefs.leftPath, rootPath),
+            sortField = prefs.sortField,
+            sortAscending = prefs.sortAscending
+        )
+    )
+    val leftPane: StateFlow<PaneState> = _leftPane.asStateFlow()
+
+    private val _rightPane = MutableStateFlow(
+        PaneState(
+            side = PaneSide.RIGHT,
+            currentPath = validStartPath(prefs.rightPath, "$rootPath/Download"),
+            sortField = prefs.sortField,
+            sortAscending = prefs.sortAscending
+        )
+    )
+    val rightPane: StateFlow<PaneState> = _rightPane.asStateFlow()
+
+    private val _activeSide = MutableStateFlow(PaneSide.LEFT)
+    val activeSide: StateFlow<PaneSide> = _activeSide.asStateFlow()
+
+    private val _dualPane = MutableStateFlow(prefs.dualPane)
+    val dualPane: StateFlow<Boolean> = _dualPane.asStateFlow()
+
+    private val _showPreview = MutableStateFlow(prefs.showPreview)
+    val showPreview: StateFlow<Boolean> = _showPreview.asStateFlow()
+
+    private val _showHidden = MutableStateFlow(prefs.showHidden)
+    val showHidden: StateFlow<Boolean> = _showHidden.asStateFlow()
+
+    private val _clipboard = MutableStateFlow<ClipboardState?>(null)
+    val clipboard: StateFlow<ClipboardState?> = _clipboard.asStateFlow()
+
+    private val _preview = MutableStateFlow(PreviewState())
+    val preview: StateFlow<PreviewState> = _preview.asStateFlow()
+
+    private val _operation = MutableStateFlow<OperationStatus?>(null)
+    val operation: StateFlow<OperationStatus?> = _operation.asStateFlow()
+
+    private val _storageStats = MutableStateFlow(FileOperations.getStorageStats(rootPath))
+    val storageStats: StateFlow<StorageStats> = _storageStats.asStateFlow()
+
+    private val _pinnedPaths = MutableStateFlow(prefs.pinnedPaths)
+    val pinnedPaths: StateFlow<Set<String>> = _pinnedPaths.asStateFlow()
+
+    private val _statusBanner = MutableStateFlow("Siap — Klik dua kali folder/ZIP atau pakai shortcut keyboard (F5/F6/F7/Del)")
+    val statusBanner: StateFlow<String> = _statusBanner.asStateFlow()
+
+    private val _hasStoragePermission = MutableStateFlow(false)
+    val hasStoragePermission: StateFlow<Boolean> = _hasStoragePermission.asStateFlow()
+
+    private var previewJob: Job? = null
+
+    fun setStoragePermission(granted: Boolean) {
+        _hasStoragePermission.value = granted
+        if (granted) {
+            refreshAll()
+        }
+    }
+
+    fun getQuickBookmarks(): List<QuickBookmark> {
+        val defaults = listOf(
+            QuickBookmark("Internal", rootPath),
+            QuickBookmark("Download", "$rootPath/Download"),
+            QuickBookmark("Documents", "$rootPath/Documents"),
+            QuickBookmark("Pictures", "$rootPath/Pictures"),
+            QuickBookmark("DCIM", "$rootPath/DCIM"),
+            QuickBookmark("Music", "$rootPath/Music")
+        )
+        val pinned = _pinnedPaths.value.sorted().map { path ->
+            QuickBookmark(File(path).name.ifBlank { path }, path, isPinned = true)
+        }
+        return defaults + pinned
+    }
+
+    fun togglePinCurrentFolder() {
+        val pane = activePaneFlow().value
+        if (pane.isInsideZip) {
+            notifyStatus("Tidak bisa pin folder di dalam ZIP")
+            return
+        }
+        val path = pane.currentPath
+        val updated = _pinnedPaths.value.toMutableSet()
+        if (updated.contains(path)) {
+            updated.remove(path)
+            notifyStatus("Bookmark dihapus: ${File(path).name}")
+        } else {
+            updated.add(path)
+            notifyStatus("Bookmark disimpan: ${File(path).name}")
+        }
+        _pinnedPaths.value = updated
+        prefs.pinnedPaths = updated
+    }
+
+    private fun paneFlow(side: PaneSide) = if (side == PaneSide.LEFT) _leftPane else _rightPane
+    private fun activePaneFlow() = paneFlow(_activeSide.value)
+    private fun oppositeSide(side: PaneSide) = if (side == PaneSide.LEFT) PaneSide.RIGHT else PaneSide.LEFT
+
+    fun getActivePane(): PaneState = activePaneFlow().value
+    fun getOppositePane(): PaneState = paneFlow(oppositeSide(_activeSide.value)).value
+
+    fun setActivePane(side: PaneSide) {
+        if (_activeSide.value != side) {
+            _activeSide.value = side
+            val pane = paneFlow(side).value
+            val current = pane.visibleEntries.getOrNull(pane.cursorIndex)
+            if (current != null && current.category != FileCategory.PARENT) {
+                loadPreviewFor(current)
+            }
+        }
+    }
+
+    fun switchPane() {
+        if (!_dualPane.value) return
+        setActivePane(oppositeSide(_activeSide.value))
+    }
+
+    fun toggleDualPane() {
+        val next = !_dualPane.value
+        _dualPane.value = next
+        prefs.dualPane = next
+        if (!next) _activeSide.value = PaneSide.LEFT
+    }
+
+    fun togglePreview() {
+        val next = !_showPreview.value
+        _showPreview.value = next
+        prefs.showPreview = next
+        if (next) {
+            val pane = getActivePane()
+            pane.visibleEntries.getOrNull(pane.cursorIndex)?.let {
+                if (it.category != FileCategory.PARENT) loadPreviewFor(it)
+            }
+        }
+    }
+
+    fun toggleShowHidden() {
+        val next = !_showHidden.value
+        _showHidden.value = next
+        prefs.showHidden = next
+        refreshAll()
+        notifyStatus(if (next) "File tersembunyi ditampilkan" else "File tersembunyi disembunyikan")
+    }
+
+    fun setSort(field: SortField, ascending: Boolean? = null) {
+        val flow = activePaneFlow()
+        val current = flow.value
+        val nextAsc = ascending ?: if (current.sortField == field) !current.sortAscending else true
+        flow.value = current.copy(sortField = field, sortAscending = nextAsc)
+        prefs.sortField = field
+        prefs.sortAscending = nextAsc
+        reloadPane(current.side)
+    }
+
+    fun setSearchQuery(side: PaneSide, query: String) {
+        val flow = paneFlow(side)
+        flow.value = flow.value.copy(searchQuery = query, cursorIndex = 0)
+    }
+
+    fun refreshAll() {
+        _storageStats.value = FileOperations.getStorageStats(rootPath)
+        reloadPane(PaneSide.LEFT)
+        reloadPane(PaneSide.RIGHT)
+    }
+
+    fun reloadPane(side: PaneSide) {
+        val flow = paneFlow(side)
+        val state = flow.value
+        flow.value = state.copy(isLoading = true, errorMessage = null)
+
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                if (state.activeZipPath != null) {
+                    FileOperations.listZipEntries(
+                        state.activeZipPath,
+                        state.zipSubPath,
+                        state.sortField,
+                        state.sortAscending
+                    )
+                } else {
+                    FileOperations.listDirectory(
+                        state.currentPath,
+                        _showHidden.value,
+                        state.sortField,
+                        state.sortAscending
+                    )
+                }
+            }
+
+            result.onSuccess { entries ->
+                val validPaths = entries.map { it.path }.toSet()
+                val keptSelection = state.selectedPaths.intersect(validPaths)
+                val nextCursor = state.cursorIndex.coerceIn(0, (entries.size - 1).coerceAtLeast(0))
+                flow.value = flow.value.copy(
+                    entries = entries,
+                    selectedPaths = keptSelection,
+                    cursorIndex = nextCursor,
+                    isLoading = false,
+                    errorMessage = null
+                )
+            }.onFailure { err ->
+                flow.value = flow.value.copy(
+                    entries = emptyList(),
+                    selectedPaths = emptySet(),
+                    cursorIndex = 0,
+                    isLoading = false,
+                    errorMessage = err.message ?: "Gagal membaca folder"
+                )
+            }
+        }
+    }
+
+    fun navigateTo(side: PaneSide, path: String) {
+        setActivePane(side)
+        val flow = paneFlow(side)
+        val prev = flow.value
+        val updatedHistory = if (prev.currentPath != path && !prev.isInsideZip) {
+            (prev.historyBack + prev.currentPath).takeLast(30)
+        } else prev.historyBack
+
+        flow.value = prev.copy(
+            currentPath = path,
+            activeZipPath = null,
+            zipSubPath = "",
+            selectedPaths = emptySet(),
+            cursorIndex = 0,
+            searchQuery = "",
+            historyBack = updatedHistory
+        )
+        if (side == PaneSide.LEFT) prefs.leftPath = path else prefs.rightPath = path
+        reloadPane(side)
+    }
+
+    fun navigateBack(side: PaneSide) {
+        val flow = paneFlow(side)
+        val state = flow.value
+        if (state.isInsideZip) {
+            goUp(side)
+            return
+        }
+        val prev = state.historyBack.lastOrNull() ?: return
+        flow.value = state.copy(
+            currentPath = prev,
+            historyBack = state.historyBack.dropLast(1),
+            selectedPaths = emptySet(),
+            cursorIndex = 0,
+            searchQuery = ""
+        )
+        reloadPane(side)
+    }
+
+    fun goUp(side: PaneSide) {
+        setActivePane(side)
+        val flow = paneFlow(side)
+        val state = flow.value
+        if (state.activeZipPath != null) {
+            if (state.zipSubPath.isBlank()) {
+                val exitPath = File(state.activeZipPath).parent ?: rootPath
+                navigateTo(side, exitPath)
+            } else {
+                val parentSub = state.zipSubPath.trimEnd('/').substringBeforeLast('/', "")
+                flow.value = state.copy(
+                    zipSubPath = parentSub,
+                    selectedPaths = emptySet(),
+                    cursorIndex = 0,
+                    searchQuery = ""
+                )
+                reloadPane(side)
+            }
+            return
+        }
+
+        val parent = File(state.currentPath).parentFile
+        if (parent != null && parent.canRead()) {
+            navigateTo(side, parent.absolutePath)
+        }
+    }
+
+    fun enterZip(side: PaneSide, zipPath: String, subPath: String = "") {
+        setActivePane(side)
+        val flow = paneFlow(side)
+        flow.value = flow.value.copy(
+            activeZipPath = zipPath,
+            zipSubPath = subPath.trim('/'),
+            selectedPaths = emptySet(),
+            cursorIndex = 0,
+            searchQuery = ""
+        )
+        reloadPane(side)
+        notifyStatus("Membuka isi arsip ZIP: ${File(zipPath).name}")
+    }
+
+    fun onEntryClicked(side: PaneSide, entry: FileEntry, index: Int) {
+        setActivePane(side)
+        val flow = paneFlow(side)
+        flow.value = flow.value.copy(cursorIndex = index)
+        if (entry.category != FileCategory.PARENT) {
+            loadPreviewFor(entry)
+        } else {
+            _preview.value = PreviewState()
+        }
+    }
+
+    fun onEntryDoubleClicked(side: PaneSide, entry: FileEntry) {
+        setActivePane(side)
+        when {
+            entry.category == FileCategory.PARENT -> goUp(side)
+            entry.isVirtualZipEntry && entry.isDirectory && entry.zipContainerPath != null -> {
+                enterZip(side, entry.zipContainerPath, entry.zipInternalPath ?: "")
+            }
+            entry.isVirtualZipEntry && !entry.isDirectory -> {
+                loadPreviewFor(entry)
+                if (!_showPreview.value) togglePreview()
+            }
+            entry.isDirectory -> navigateTo(side, entry.path)
+            Formatters.isZipArchive(entry.name) -> enterZip(side, entry.path, "")
+            Formatters.isTextPreviewable(entry.extension) || Formatters.isImagePreviewable(entry.extension) -> {
+                loadPreviewFor(entry)
+                if (!_showPreview.value) togglePreview()
+            }
+            else -> openExternally(entry)
+        }
+    }
+
+    fun toggleSelectEntry(side: PaneSide, entry: FileEntry, index: Int) {
+        if (entry.category == FileCategory.PARENT) return
+        setActivePane(side)
+        val flow = paneFlow(side)
+        val next = flow.value.selectedPaths.toMutableSet()
+        if (next.contains(entry.path)) next.remove(entry.path) else next.add(entry.path)
+        flow.value = flow.value.copy(selectedPaths = next, cursorIndex = index)
+        loadPreviewFor(entry)
+    }
+
+    fun selectAll(side: PaneSide = _activeSide.value) {
+        val flow = paneFlow(side)
+        val state = flow.value
+        val allPaths = state.visibleEntries
+            .filter { it.category != FileCategory.PARENT }
+            .map { it.path }
+            .toSet()
+        val next = if (state.selectedPaths.size == allPaths.size && allPaths.isNotEmpty()) emptySet() else allPaths
+        flow.value = state.copy(selectedPaths = next)
+    }
+
+    fun moveCursor(delta: Int) {
+        val flow = activePaneFlow()
+        val state = flow.value
+        val list = state.visibleEntries
+        if (list.isEmpty()) return
+        val next = (state.cursorIndex + delta).coerceIn(0, list.lastIndex)
+        flow.value = state.copy(cursorIndex = next)
+        val item = list[next]
+        if (item.category != FileCategory.PARENT) loadPreviewFor(item)
+    }
+
+    fun activateCursor() {
+        val state = getActivePane()
+        val item = state.visibleEntries.getOrNull(state.cursorIndex) ?: return
+        onEntryDoubleClicked(state.side, item)
+    }
+
+    fun getTargetEntries(side: PaneSide = _activeSide.value): List<FileEntry> {
+        val state = paneFlow(side).value
+        if (state.selectedPaths.isNotEmpty()) {
+            return state.entries.filter { it.path in state.selectedPaths && it.category != FileCategory.PARENT }
+        }
+        val cursor = state.visibleEntries.getOrNull(state.cursorIndex)
+        return if (cursor != null && cursor.category != FileCategory.PARENT) listOf(cursor) else emptyList()
+    }
+
+    fun copyToClipboard(mode: ClipboardMode) {
+        val pane = getActivePane()
+        if (pane.isInsideZip) {
+            notifyStatus("Gunakan tombol Extract untuk menyalin file dari dalam ZIP")
+            return
+        }
+        val targets = getTargetEntries(pane.side)
+        if (targets.isEmpty()) {
+            notifyStatus("Pilih file atau folder dulu")
+            return
+        }
+        _clipboard.value = ClipboardState(
+            mode = mode,
+            sourcePaths = targets.map { it.path },
+            sourcePane = pane.side
+        )
+        val label = if (mode == ClipboardMode.COPY) "disalin ke clipboard" else "siap dipindahkan (Cut)"
+        notifyStatus("${targets.size} item $label — tekan Ctrl+V di panel tujuan")
+    }
+
+    fun pasteClipboard() {
+        val clip = _clipboard.value ?: run {
+            notifyStatus("Clipboard kosong")
+            return
+        }
+        val targetPane = getActivePane()
+        if (targetPane.isInsideZip) {
+            notifyStatus("Tidak bisa paste ke dalam arsip ZIP")
+            return
+        }
+        val destDir = File(targetPane.currentPath)
+        val sources = clip.sourcePaths.map { File(it) }.filter { it.exists() }
+        if (sources.isEmpty()) {
+            notifyStatus("File sumber sudah tidak ada")
+            _clipboard.value = null
+            return
+        }
+
+        val isMove = clip.mode == ClipboardMode.CUT
+        runBatchOperation(
+            title = if (isMove) "Memindahkan" else "Menyalin",
+            total = sources.size
+        ) { onProgress ->
+            var ok = 0
+            sources.forEachIndexed { i, src ->
+                onProgress(src.name, i + 1)
+                if (isMove) FileOperations.moveRecursive(src, destDir, overwrite = false)
+                else FileOperations.copyRecursive(src, destDir, overwrite = false)
+                ok++
+            }
+            if (isMove) _clipboard.value = null
+            "$ok item selesai ${if (isMove) "dipindahkan" else "disalin"}"
+        }
+    }
+
+    fun copyOrMoveToOpposite(isMove: Boolean) {
+        val srcPane = getActivePane()
+        val dstPane = getOppositePane()
+        if (srcPane.isInsideZip) {
+            if (!isMove && srcPane.activeZipPath != null) {
+                extractZip(srcPane.activeZipPath, dstPane.currentPath)
+            } else {
+                notifyStatus("Tidak bisa memindahkan langsung dari dalam ZIP")
+            }
+            return
+        }
+        if (dstPane.isInsideZip) {
+            notifyStatus("Panel tujuan sedang membuka ZIP — keluar dari ZIP dulu")
+            return
+        }
+        val targets = getTargetEntries(srcPane.side)
+        if (targets.isEmpty()) {
+            notifyStatus("Pilih file atau folder dulu")
+            return
+        }
+        val destDir = File(dstPane.currentPath)
+        runBatchOperation(
+            title = if (isMove) "Move → ${destDir.name}" else "Copy → ${destDir.name}",
+            total = targets.size
+        ) { onProgress ->
+            var ok = 0
+            targets.forEachIndexed { i, entry ->
+                onProgress(entry.name, i + 1)
+                val f = File(entry.path)
+                if (isMove) FileOperations.moveRecursive(f, destDir, overwrite = false)
+                else FileOperations.copyRecursive(f, destDir, overwrite = false)
+                ok++
+            }
+            "$ok item ${if (isMove) "dipindahkan" else "disalin"} ke ${destDir.name}"
+        }
+    }
+
+    fun createFolder(name: String) {
+        val pane = getActivePane()
+        if (pane.isInsideZip) {
+            notifyStatus("Tidak bisa membuat folder di dalam ZIP")
+            return
+        }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                FileOperations.createDirectory(pane.currentPath, name)
+            }
+            res.onSuccess {
+                refreshAll()
+                notifyStatus("Folder dibuat: ${it.name}")
+            }.onFailure {
+                notifyStatus("Gagal: ${it.message}")
+            }
+        }
+    }
+
+    fun renameSelected(newName: String) {
+        val pane = getActivePane()
+        if (pane.isInsideZip) return
+        val target = getTargetEntries(pane.side).firstOrNull() ?: return
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                FileOperations.renameEntry(target.path, newName)
+            }
+            res.onSuccess {
+                refreshAll()
+                notifyStatus("Diubah menjadi: ${it.name}")
+            }.onFailure {
+                notifyStatus("Gagal rename: ${it.message}")
+            }
+        }
+    }
+
+    fun deleteSelected() {
+        val pane = getActivePane()
+        if (pane.isInsideZip) {
+            notifyStatus("Tidak bisa menghapus file di dalam ZIP")
+            return
+        }
+        val targets = getTargetEntries(pane.side)
+        if (targets.isEmpty()) return
+        runBatchOperation(title = "Menghapus", total = targets.size) { onProgress ->
+            var deleted = 0
+            targets.forEachIndexed { i, entry ->
+                onProgress(entry.name, i + 1)
+                if (FileOperations.deleteRecursive(File(entry.path))) deleted++
+            }
+            "$deleted item dihapus"
+        }
+    }
+
+    fun compressSelected(archiveName: String) {
+        val pane = getActivePane()
+        if (pane.isInsideZip) return
+        val targets = getTargetEntries(pane.side).map { File(it.path) }.filter { it.exists() }
+        if (targets.isEmpty()) {
+            notifyStatus("Pilih file atau folder untuk di-ZIP")
+            return
+        }
+        val cleanName = archiveName.trim().let {
+            if (it.lowercase().endsWith(".zip")) it else "$it.zip"
+        }
+        val outputZip = File(pane.currentPath, cleanName)
+        runBatchOperation(title = "Kompresi ZIP", total = targets.size) { _ ->
+            val res = FileOperations.createZip(targets, outputZip) { fileName, done, total ->
+                _operation.value = OperationStatus("Kompresi ZIP", fileName, done, total, true)
+            }
+            res.getOrThrow()
+            "Arsip dibuat: ${outputZip.name}"
+        }
+    }
+
+    fun extractSelectedTo(toOpposite: Boolean) {
+        val srcPane = getActivePane()
+        val zipPath = if (srcPane.isInsideZip) {
+            srcPane.activeZipPath
+        } else {
+            getTargetEntries(srcPane.side).firstOrNull { Formatters.isZipArchive(it.name) }?.path
+        }
+        if (zipPath == null) {
+            notifyStatus("Pilih file .zip dulu")
+            return
+        }
+        val targetBase = if (toOpposite && !getOppositePane().isInsideZip) {
+            getOppositePane().currentPath
+        } else if (srcPane.isInsideZip) {
+            File(zipPath).parent ?: rootPath
+        } else {
+            srcPane.currentPath
+        }
+        val folderName = File(zipPath).nameWithoutExtension
+        val destDir = File(targetBase, folderName).absolutePath
+        extractZip(zipPath, destDir)
+    }
+
+    fun extractZip(zipPath: String, destDirPath: String) {
+        val zipFile = File(zipPath)
+        val destDir = File(destDirPath)
+        runBatchOperation(title = "Extract ZIP", total = 1) { _ ->
+            val res = FileOperations.extractZip(zipFile, destDir) { entryName, done, total ->
+                _operation.value = OperationStatus("Extract ${zipFile.name}", entryName, done, total, true)
+            }
+            val count = res.getOrThrow()
+            "$count entri diekstrak ke ${destDir.name}"
+        }
+    }
+
+    fun openExternally(entry: FileEntry) {
+        if (entry.isVirtualZipEntry) {
+            notifyStatus("Ekstrak dulu untuk membuka dengan aplikasi lain")
+            return
+        }
+        try {
+            val ctx = getApplication<Application>()
+            val file = File(entry.path)
+            val uri: Uri = FileProvider.getUriForFile(
+                ctx,
+                "${ctx.packageName}.fileprovider",
+                file
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, Formatters.guessMimeType(entry.extension))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(Intent.createChooser(intent, "Buka dengan...").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+            Toast.makeText(getApplication(), "Tidak ada aplikasi untuk membuka file ini", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun loadPreviewFor(entry: FileEntry) {
+        if (!_showPreview.value) {
+            _preview.value = PreviewState(entry = entry, content = PreviewContent.Empty, isLoading = false)
+            return
+        }
+        previewJob?.cancel()
+        _preview.value = PreviewState(entry = entry, content = PreviewContent.Empty, isLoading = true)
+        previewJob = viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) { FileOperations.loadPreview(entry) }
+            _preview.value = PreviewState(entry = entry, content = loaded, isLoading = false)
+        }
+    }
+
+    private fun runBatchOperation(
+        title: String,
+        total: Int,
+        block: suspend (onProgress: (String, Int) -> Unit) -> String
+    ) {
+        if (_operation.value?.isActive == true) {
+            notifyStatus("Operasi lain sedang berjalan...")
+            return
+        }
+        _operation.value = OperationStatus(title, "Menyiapkan...", 0, total.coerceAtLeast(1), true)
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    block { name, done ->
+                        _operation.value = OperationStatus(title, name, done, total.coerceAtLeast(1), true)
+                    }
+                }
+            }
+            _operation.value = null
+            result.onSuccess { msg ->
+                notifyStatus(msg)
+                refreshAll()
+            }.onFailure { err ->
+                notifyStatus("Error: ${err.message}")
+                refreshAll()
+            }
+        }
+    }
+
+    private fun notifyStatus(msg: String) {
+        _statusBanner.value = msg
+    }
+
+    private fun validStartPath(saved: String, fallback: String): String {
+        val f = File(saved)
+        return if (f.exists() && f.isDirectory && f.canRead()) saved else fallback
+    }
+}
