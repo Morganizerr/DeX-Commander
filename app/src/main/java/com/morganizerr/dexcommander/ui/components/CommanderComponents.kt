@@ -393,7 +393,7 @@ fun FilePanePanel(
             .background(CommanderColors.BgPane)
             .border(
                 width = 1.dp,
-                color = if (isActive) CommanderColors.BorderActive.copy(alpha = 0.65f) else CommanderColors.Border,
+                color = if (isActive) CommanderColors.BorderActive.copy(alpha = 0.50f) else CommanderColors.BorderSubtle,
                 shape = RoundedCornerShape(8.dp)
             )
             .clickable(onClick = onActivate)
@@ -406,10 +406,10 @@ fun FilePanePanel(
 
     Column(modifier = containerModifier) {
         if (showPaneLabel) {
-            val folderLabel = if (pane.isInsideZip) {
-                File(pane.activeZipPath ?: "").name
-            } else {
-                File(pane.currentPath).name.ifBlank { "Internal" }
+            val folderLabel = when {
+                pane.isInsideZip -> File(pane.activeZipPath ?: "").name
+                pane.currentPath == FileOperations.defaultRootPath -> "Internal"
+                else -> File(pane.currentPath).name.ifBlank { "Internal" }
             }
             Row(
                 modifier = Modifier
@@ -521,10 +521,10 @@ fun FilePanePanel(
                 }
                 viewMode == ViewMode.GRID -> {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 116.dp),
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        columns = GridCells.Adaptive(minSize = 128.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         itemsIndexed(pane.visibleEntries, key = { _, it -> it.path }) { idx, entry ->
@@ -989,20 +989,22 @@ private fun FileGridItem(
                         )
                     }
                     else -> {
-                        Box(
+                        Column(
                             modifier = Modifier
-                                .width(52.dp)
-                                .height(62.dp)
-                                .clip(RoundedCornerShape(6.dp))
+                                .width(50.dp)
+                                .height(60.dp)
+                                .clip(RoundedCornerShape(7.dp))
                                 .background(CommanderColors.BgCard)
-                                .border(1.dp, CommanderColors.Border, RoundedCornerShape(6.dp)),
-                            contentAlignment = Alignment.Center
+                                .border(1.dp, CommanderColors.Border, RoundedCornerShape(7.dp))
+                                .padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Icon(
                                 imageVector = icon,
                                 contentDescription = null,
                                 tint = tint,
-                                modifier = Modifier.size(28.dp).padding(bottom = 8.dp)
+                                modifier = Modifier.size(26.dp)
                             )
                             if (entry.extension.isNotBlank() && entry.category != FileCategory.PARENT) {
                                 Text(
@@ -1010,9 +1012,7 @@ private fun FileGridItem(
                                     color = tint,
                                     fontSize = 8.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(bottom = 5.dp)
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -1023,11 +1023,12 @@ private fun FileGridItem(
             Text(
                 text = entry.name,
                 color = CommanderColors.TextPrimary,
-                fontSize = 11.sp,
+                fontSize = 10.5.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
-                lineHeight = 14.sp
+                lineHeight = 13.5.sp,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)
             )
             if (!entry.isDirectory && entry.category != FileCategory.PARENT) {
                 Text(
@@ -1642,7 +1643,9 @@ fun OperationProgressBar(
             progress = { progress },
             modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
             color = CommanderColors.AccentCyan,
-            trackColor = CommanderColors.BgInput
+            trackColor = CommanderColors.BgInput,
+            gapSize = 0.dp,
+            drawStopIndicator = {}
         )
     }
 }

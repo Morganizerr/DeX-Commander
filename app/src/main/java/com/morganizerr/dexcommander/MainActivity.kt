@@ -1047,9 +1047,11 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                     )
                     LinearProgressIndicator(
                         progress = { storageStats.usedFraction },
-                        modifier = Modifier.width(56.dp).height(4.dp).clip(RoundedCornerShape(2.dp)),
+                        modifier = Modifier.width(56.dp).height(5.dp).clip(RoundedCornerShape(3.dp)),
                         color = if (storageStats.usedFraction > 0.9f) CommanderColors.AccentRed else CommanderColors.AccentCyan,
-                        trackColor = CommanderColors.Border
+                        trackColor = CommanderColors.Border,
+                        gapSize = 0.dp,
+                        drawStopIndicator = {}
                     )
                 }
             }
