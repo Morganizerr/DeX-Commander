@@ -666,7 +666,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             var moved = 0
             validSources.forEachIndexed { i, src ->
                 onProgress(src.name, i + 1)
-                if (FileOperations.moveRecursive(src, destDir, overwrite = false).isSuccess) {
+                if (runCatching { FileOperations.moveRecursive(src, destDir, overwrite = false) }.isSuccess) {
                     moved++
                 }
             }
