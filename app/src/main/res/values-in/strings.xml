@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dx Archiver</string>
+    <string name="about_title">Tentang Dx Archiver</string>
+    <string name="about_subtitle">Dirancang untuk Samsung DeX</string>
+    <string name="about_developer_label">Pengembang</string>
+    <string name="about_developer_name">ReyForge</string>
+    <string name="about_features_heading">Fitur Utama</string>
+    <string name="about_feat_ui_title">UI Gaya macOS Finder</string>
+    <string name="about_feat_ui_desc">Sidebar dengan colored dot tags, segmented tabs, tampilan Grid &amp; List/Details, 11 tema live, dan font Inter.</string>
+    <string name="about_feat_dual_title">Dual Pane &amp; Drag-and-Drop</string>
+    <string name="about_feat_dual_desc">Kelola dua folder berdampingan, panel Details yang bisa di-resize, sticky multi-select sekali klik, dan seret file antar panel untuk memindahkan.</string>
+    <string name="about_feat_archive_title">Manajer Arsip</string>
+    <string name="about_feat_archive_desc">Jelajahi isi .zip, ekstrak .zip, .7z, .tar, .tar.gz/.tgz, dan .gz, serta buat arsip .zip atau .tar.gz.</string>
+    <string name="about_feat_editor_title">Editor Teks &amp; Kode Bawaan</string>
+    <string name="about_feat_editor_desc">Lihat dan edit file teks/kode UTF-8 langsung di dalam aplikasi (otomatis read-only jika di atas 256 KB).</string>
+    <string name="about_feat_power_title">Power Tools</string>
+    <string name="about_feat_power_desc">Checksum MD5 &amp; SHA-256 (ketuk untuk salin), pencarian subfolder rekursif, Batch Rename dengan live preview, info &amp; instalasi APK, serta Trash dengan Restore.</string>
+    <string name="about_feat_sys_title">Integrasi Sistem</string>
+    <string name="about_feat_sys_desc">Dukungan Open With untuk arsip dan file teks/kode serta pintasan keyboard desktop (Ctrl+C/X/V/A/R, F2, F3, F5/F6, F7, Del, Esc).</string>
+    <string name="action_close">Tutup</string>
+    <string name="action_cancel">Batal</string>
+    <string name="action_about">Tentang</string>
+    <string name="search_hint">Cari</string>
+    <string name="menu_copy">Salin</string>
+    <string name="menu_cut">Potong</string>
+    <string name="menu_paste">Tempel</string>
+    <string name="menu_rename">Ubah Nama / Batch Rename</string>
+    <string name="menu_delete">Hapus / Pindah ke Sampah</string>
+    <string name="menu_create_archive">Buat Arsip (ZIP / TAR.GZ)</string>
+    <string name="menu_extract_archive">Ekstrak Arsip</string>
+    <string name="menu_pin">Sematkan Folder</string>
+    <string name="menu_unpin">Lepas Sematan</string>
+    <string name="menu_show_hidden">Tampilkan File Tersembunyi</string>
+    <string name="menu_hide_hidden">Sembunyikan File Tersembunyi</string>
+    <string name="menu_refresh">Muat Ulang</string>
+    <string name="status_clear_selection">Batal pilih</string>
+    <string name="status_free">tersisa</string>
+</resources>

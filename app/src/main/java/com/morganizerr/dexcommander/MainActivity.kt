@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -63,6 +64,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PushPin
@@ -112,6 +114,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -147,6 +150,7 @@ private sealed class CommanderDialog {
     data class DeleteConfirm(val count: Int, val firstName: String, val insideTrash: Boolean) : CommanderDialog()
     data class CreateZip(val defaultName: String) : CommanderDialog()
     data class ExtractZip(val zipName: String) : CommanderDialog()
+    data object About : CommanderDialog()
 }
 
 class MainActivity : ComponentActivity() {
@@ -683,22 +687,22 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                 modifier = Modifier.background(CommanderColors.BgCard)
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Copy", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    text = { Text(stringResource(R.string.menu_copy), color = CommanderColors.TextPrimary, fontSize = 13.sp) },
                                     enabled = !activePaneState.isInsideZip,
                                     onClick = { moreMenuExpanded = false; vm.copyToClipboard(ClipboardMode.COPY) }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Cut", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    text = { Text(stringResource(R.string.menu_cut), color = CommanderColors.TextPrimary, fontSize = 13.sp) },
                                     enabled = !activePaneState.isInsideZip,
                                     onClick = { moreMenuExpanded = false; vm.copyToClipboard(ClipboardMode.CUT) }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Paste", color = if (clipboard != null) CommanderColors.AccentCyan else CommanderColors.TextMuted, fontSize = 13.sp) },
+                                    text = { Text(stringResource(R.string.menu_paste), color = if (clipboard != null) CommanderColors.AccentCyan else CommanderColors.TextMuted, fontSize = 13.sp) },
                                     enabled = clipboard != null && !activePaneState.isInsideZip,
                                     onClick = { moreMenuExpanded = false; vm.pasteClipboard() }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Rename / Batch Rename", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    text = { Text(stringResource(R.string.menu_rename), color = CommanderColors.TextPrimary, fontSize = 13.sp) },
                                     enabled = !activePaneState.isInsideZip,
                                     onClick = {
                                         moreMenuExpanded = false
@@ -710,7 +714,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Delete / Move to Trash", color = CommanderColors.AccentRed, fontSize = 13.sp) },
+                                    text = { Text(stringResource(R.string.menu_delete), color = CommanderColors.AccentRed, fontSize = 13.sp) },
                                     enabled = !activePaneState.isInsideZip,
                                     onClick = {
                                         moreMenuExpanded = false
@@ -722,7 +726,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                 )
                                 HorizontalDivider(color = CommanderColors.BorderSubtle)
                                 DropdownMenuItem(
-                                    text = { Text("Create Archive (ZIP / TAR.GZ)", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    text = { Text(stringResource(R.string.menu_create_archive), color = CommanderColors.TextPrimary, fontSize = 13.sp) },
                                     enabled = !activePaneState.isInsideZip,
                                     onClick = {
                                         moreMenuExpanded = false
@@ -734,7 +738,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Extract Archive", color = CommanderColors.AccentGreen, fontSize = 13.sp) },
+                                    text = { Text(stringResource(R.string.menu_extract_archive), color = CommanderColors.AccentGreen, fontSize = 13.sp) },
                                     onClick = {
                                         moreMenuExpanded = false
                                         val archiveName = if (activePaneState.isInsideZip) {
@@ -747,17 +751,22 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                 )
                                 HorizontalDivider(color = CommanderColors.BorderSubtle)
                                 DropdownMenuItem(
-                                    text = { Text(if (!activePaneState.isInsideZip && activePaneState.currentPath in pinnedPaths) "Unpin Folder" else "Pin Folder", color = CommanderColors.AccentAmber, fontSize = 13.sp) },
+                                    text = { Text(stringResource(if (!activePaneState.isInsideZip && activePaneState.currentPath in pinnedPaths) R.string.menu_unpin else R.string.menu_pin), color = CommanderColors.AccentAmber, fontSize = 13.sp) },
                                     enabled = !activePaneState.isInsideZip,
                                     onClick = { moreMenuExpanded = false; vm.togglePinCurrentFolder() }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text(if (showHidden) "Hide Hidden Files" else "Show Hidden Files", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    text = { Text(stringResource(if (showHidden) R.string.menu_hide_hidden else R.string.menu_show_hidden), color = CommanderColors.TextPrimary, fontSize = 13.sp) },
                                     onClick = { moreMenuExpanded = false; vm.toggleShowHidden() }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Refresh", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    text = { Text(stringResource(R.string.menu_refresh), color = CommanderColors.TextPrimary, fontSize = 13.sp) },
                                     onClick = { moreMenuExpanded = false; vm.refreshAll() }
+                                )
+                                HorizontalDivider(color = CommanderColors.BorderSubtle)
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_about), color = CommanderColors.AccentCyan, fontSize = 13.sp) },
+                                    onClick = { moreMenuExpanded = false; activeDialog = CommanderDialog.About }
                                 )
                             }
                         }
@@ -792,7 +801,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                             decorationBox = { inner ->
                                 if (activePaneState.searchQuery.isEmpty()) {
                                     Text(
-                                        "Search",
+                                        stringResource(R.string.search_hint),
                                         color = CommanderColors.TextMuted,
                                         fontSize = 12.sp,
                                         maxLines = 1
@@ -1072,6 +1081,12 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                             }
                         }
                     )
+                    Icon(
+                        Icons.Default.Info,
+                        contentDescription = stringResource(R.string.about_title),
+                        tint = CommanderColors.TextMuted,
+                        modifier = Modifier.size(15.dp).clickable { activeDialog = CommanderDialog.About }
+                    )
 
                     Row(
                         modifier = Modifier
@@ -1123,11 +1138,11 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                         append("$realCount items")
                         if (selCount > 0) append(" ($selCount selected)")
                         else if (statusBanner.isNotBlank() && statusBanner != "Ready") append(" · $statusBanner")
-                        append(" · ${Formatters.formatSize(storageStats.freeBytes)} free")
+                        append(" · ${Formatters.formatSize(storageStats.freeBytes)} ${context.getString(R.string.status_free)}")
                     }
                     if (selCount > 0) {
                         Text(
-                            text = "Clear selection",
+                            text = stringResource(R.string.status_clear_selection),
                             color = CommanderColors.AccentCyan,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
@@ -1309,6 +1324,9 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                     }
                 }
             )
+        }
+        is CommanderDialog.About -> {
+            AboutDialog(onDismiss = { activeDialog = null })
         }
         null -> Unit
     }
@@ -1718,6 +1736,110 @@ private fun TextEditorDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(if (truncated) "Close" else "Cancel", color = CommanderColors.TextSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun AboutDialog(onDismiss: () -> Unit) {
+    val features = listOf(
+        stringResource(R.string.about_feat_ui_title) to stringResource(R.string.about_feat_ui_desc),
+        stringResource(R.string.about_feat_dual_title) to stringResource(R.string.about_feat_dual_desc),
+        stringResource(R.string.about_feat_archive_title) to stringResource(R.string.about_feat_archive_desc),
+        stringResource(R.string.about_feat_editor_title) to stringResource(R.string.about_feat_editor_desc),
+        stringResource(R.string.about_feat_power_title) to stringResource(R.string.about_feat_power_desc),
+        stringResource(R.string.about_feat_sys_title) to stringResource(R.string.about_feat_sys_desc)
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CommanderColors.BgCard,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.dx_archiver_logo),
+                    contentDescription = stringResource(R.string.app_name),
+                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(9.dp))
+                )
+                Column {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        color = CommanderColors.TextPrimary,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME} · ${stringResource(R.string.about_subtitle)}",
+                        color = CommanderColors.TextMuted,
+                        fontSize = 11.5.sp
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(CommanderColors.BgInput)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.about_developer_label),
+                        color = CommanderColors.TextMuted,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        text = stringResource(R.string.about_developer_name),
+                        color = CommanderColors.AccentCyan,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.about_features_heading),
+                    color = CommanderColors.TextPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                features.forEach { (title, desc) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = "• $title",
+                            color = CommanderColors.TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = desc,
+                            color = CommanderColors.TextSecondary,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            modifier = Modifier.padding(start = 10.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentCyan)
+            ) {
+                Text(stringResource(R.string.action_close), color = Color.White)
             }
         }
     )
