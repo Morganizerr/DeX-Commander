@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -47,7 +48,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
@@ -55,10 +56,10 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.VerticalSplit
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.ViewSidebar
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -88,6 +89,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -104,7 +106,9 @@ import com.morganizerr.dexcommander.model.ClipboardMode
 import com.morganizerr.dexcommander.model.FileCategory
 import com.morganizerr.dexcommander.model.PaneSide
 import com.morganizerr.dexcommander.model.SortField
+import com.morganizerr.dexcommander.model.ViewMode
 import com.morganizerr.dexcommander.ui.components.CommandBarButton
+import com.morganizerr.dexcommander.ui.components.EntryContextCallbacks
 import com.morganizerr.dexcommander.ui.components.FilePanePanel
 import com.morganizerr.dexcommander.ui.components.OperationProgressBar
 import com.morganizerr.dexcommander.ui.components.PreviewInspectorPanel
@@ -161,6 +165,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
     val dualPane by vm.dualPane.collectAsState()
     val showPreview by vm.showPreview.collectAsState()
     val showHidden by vm.showHidden.collectAsState()
+    val viewMode by vm.viewMode.collectAsState()
     val clipboard by vm.clipboard.collectAsState()
     val preview by vm.preview.collectAsState()
     val operation by vm.operation.collectAsState()
@@ -171,6 +176,8 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
     var activeDialog by remember { mutableStateOf<CommanderDialog?>(null) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var newMenuExpanded by remember { mutableStateOf(false) }
+    var ctrlHeld by remember { mutableStateOf(false) }
+    var shiftHeld by remember { mutableStateOf(false) }
 
     val legacyPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -212,11 +219,41 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
     val rightLabel = if (rightPane.isInsideZip) File(rightPane.activeZipPath ?: "").name else File(rightPane.currentPath).name.ifBlank { "Internal" }.let { if (rightPane.currentPath == vm.rootPath) "Internal" else it }
     val activeFolderName = if (activeSide == PaneSide.LEFT) leftLabel else rightLabel
 
+    val contextCallbacks = remember(vm) {
+        EntryContextCallbacks(
+            onOpen = { vm.openExternally(it) },
+            onBrowseZip = { vm.enterZip(activeSide, it.path, "") },
+            onExtractHere = {
+                val destName = Formatters.stripArchiveExtension(it.name).ifBlank { "extracted" }
+                val dest = File(File(it.path).parent ?: vm.rootPath, destName).absolutePath
+                vm.extractArchive(it.path, dest)
+            },
+            onCompressZip = {
+                val targets = vm.getTargetEntries()
+                val defaultName = if (targets.size > 1) "archive.zip" else "${it.name.substringBeforeLast('.')}.zip"
+                activeDialog = CommanderDialog.CreateZip(defaultName)
+            },
+            onCopyPath = { vm.copyPathToClipboard(it.path) },
+            onCopy = { vm.copyToClipboard(ClipboardMode.COPY) },
+            onCut = { vm.copyToClipboard(ClipboardMode.CUT) },
+            onRename = { activeDialog = CommanderDialog.Rename(it.name) },
+            onDelete = {
+                val targets = vm.getTargetEntries()
+                val count = targets.size.coerceAtLeast(1)
+                val first = targets.firstOrNull()?.name ?: it.name
+                activeDialog = CommanderDialog.DeleteConfirm(count, first)
+            },
+            onPinToggle = { vm.togglePinPath(it.path) }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(CommanderColors.BgRoot)
             .onPreviewKeyEvent { ev ->
+                ctrlHeld = ev.isCtrlPressed
+                shiftHeld = ev.isShiftPressed
                 if (ev.type != KeyEventType.KeyDown || activeDialog != null) return@onPreviewKeyEvent false
                 when {
                     ev.key == Key.Tab -> { vm.switchPane(); true }
@@ -250,7 +287,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 }
             }
     ) {
-        // 1. Windows 11 Title & Tab Strip
+        // 1. Title & Tab Strip
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -260,7 +297,6 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // App identity
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(end = 16.dp, bottom = 8.dp)
@@ -279,21 +315,17 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 )
             }
 
-            // Tab 1 (Left Pane)
             ExplorerTab(
                 title = leftLabel,
                 selected = activeSide == PaneSide.LEFT,
                 onClick = { vm.setActivePane(PaneSide.LEFT) }
             )
-
-            // Tab 2 (Right Pane)
             ExplorerTab(
                 title = rightLabel,
                 selected = activeSide == PaneSide.RIGHT,
                 onClick = { vm.setActivePane(PaneSide.RIGHT) }
             )
 
-            // "+" button toggles Dual Pane
             IconButton(
                 onClick = { vm.toggleDualPane() },
                 modifier = Modifier.padding(bottom = 2.dp).size(30.dp)
@@ -307,7 +339,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
             }
         }
 
-        // 2. Simplified Windows 11 Command Bar
+        // 2. Command Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -419,12 +451,12 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 label = "Extract",
                 tint = CommanderColors.AccentGreen,
                 onClick = {
-                    val zipName = if (activePaneState.isInsideZip) {
+                    val archiveName = if (activePaneState.isInsideZip) {
                         File(activePaneState.activeZipPath ?: "").name
                     } else {
-                        vm.getTargetEntries().firstOrNull { Formatters.isZipArchive(it.name) }?.name
+                        vm.getTargetEntries().firstOrNull { Formatters.isSupportedArchive(it.name) }?.name
                     }
-                    if (zipName != null) activeDialog = CommanderDialog.ExtractZip(zipName)
+                    if (archiveName != null) activeDialog = CommanderDialog.ExtractZip(archiveName)
                 }
             )
 
@@ -462,6 +494,13 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 }
             }
 
+            CommandBarButton(
+                icon = if (viewMode == ViewMode.GRID) Icons.Default.ViewList else Icons.Default.GridView,
+                label = if (viewMode == ViewMode.GRID) "List" else "Grid",
+                active = viewMode == ViewMode.GRID,
+                onClick = { vm.toggleViewMode() }
+            )
+
             ToolbarDivider()
 
             CommandBarButton(
@@ -494,7 +533,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
         }
         HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
 
-        // 3. Navigation, Breadcrumb Address Bar & Search Box
+        // 3. Address Bar & Search
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -556,7 +595,6 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
 
             Spacer(Modifier.width(4.dp))
 
-            // Rounded breadcrumb address bar
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -625,7 +663,6 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
 
             Spacer(Modifier.width(6.dp))
 
-            // Rounded Search box
             Row(
                 modifier = Modifier
                     .width(210.dp)
@@ -677,12 +714,11 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
         }
         HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
 
-        // Progress bar when file op active
         operation?.let { op ->
             OperationProgressBar(op.title, op.currentFile, op.done, op.total)
         }
 
-        // 4. Main Workspace: Sidebar | File List (1 or 2 Panes) | Details Panel
+        // 4. Main Workspace
         Row(
             modifier = Modifier
                 .weight(1f)
@@ -702,7 +738,6 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                     .background(CommanderColors.BorderSubtle)
             )
 
-            // Center file area
             if (dualPane) {
                 Row(
                     modifier = Modifier
@@ -716,30 +751,42 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                         pane = leftPane,
                         isActive = activeSide == PaneSide.LEFT,
                         showPaneLabel = true,
+                        viewMode = viewMode,
+                        pinnedPaths = pinnedPaths,
+                        contextCallbacks = contextCallbacks,
                         onActivate = { vm.setActivePane(PaneSide.LEFT) },
                         onUp = { vm.goUp(PaneSide.LEFT) },
                         onSortClick = {
                             vm.setActivePane(PaneSide.LEFT)
                             vm.setSort(it)
                         },
-                        onEntryClick = { entry, idx -> vm.onEntryClicked(PaneSide.LEFT, entry, idx) },
+                        onEntryClick = { entry, idx ->
+                            vm.onEntryClicked(PaneSide.LEFT, entry, idx, ctrlHeld, shiftHeld)
+                        },
                         onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(PaneSide.LEFT, entry) },
                         onToggleSelect = { entry, idx -> vm.toggleSelectEntry(PaneSide.LEFT, entry, idx) },
+                        onContextFocus = { entry, idx -> vm.focusForContextMenu(PaneSide.LEFT, entry, idx) },
                         modifier = Modifier.weight(1f)
                     )
                     FilePanePanel(
                         pane = rightPane,
                         isActive = activeSide == PaneSide.RIGHT,
                         showPaneLabel = true,
+                        viewMode = viewMode,
+                        pinnedPaths = pinnedPaths,
+                        contextCallbacks = contextCallbacks,
                         onActivate = { vm.setActivePane(PaneSide.RIGHT) },
                         onUp = { vm.goUp(PaneSide.RIGHT) },
                         onSortClick = {
                             vm.setActivePane(PaneSide.RIGHT)
                             vm.setSort(it)
                         },
-                        onEntryClick = { entry, idx -> vm.onEntryClicked(PaneSide.RIGHT, entry, idx) },
+                        onEntryClick = { entry, idx ->
+                            vm.onEntryClicked(PaneSide.RIGHT, entry, idx, ctrlHeld, shiftHeld)
+                        },
                         onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(PaneSide.RIGHT, entry) },
                         onToggleSelect = { entry, idx -> vm.toggleSelectEntry(PaneSide.RIGHT, entry, idx) },
+                        onContextFocus = { entry, idx -> vm.focusForContextMenu(PaneSide.RIGHT, entry, idx) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -749,12 +796,18 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                     pane = singlePane,
                     isActive = true,
                     showPaneLabel = false,
+                    viewMode = viewMode,
+                    pinnedPaths = pinnedPaths,
+                    contextCallbacks = contextCallbacks,
                     onActivate = { vm.setActivePane(singlePane.side) },
                     onUp = { vm.goUp(singlePane.side) },
                     onSortClick = { vm.setSort(it) },
-                    onEntryClick = { entry, idx -> vm.onEntryClicked(singlePane.side, entry, idx) },
+                    onEntryClick = { entry, idx ->
+                        vm.onEntryClicked(singlePane.side, entry, idx, ctrlHeld, shiftHeld)
+                    },
                     onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(singlePane.side, entry) },
                     onToggleSelect = { entry, idx -> vm.toggleSelectEntry(singlePane.side, entry, idx) },
+                    onContextFocus = { entry, idx -> vm.focusForContextMenu(singlePane.side, entry, idx) },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -777,12 +830,13 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                     onExtractOpposite = {
                         vm.extractSelectedTo(toOpposite = dualPane)
                     },
+                    onCopyPath = { vm.copyPathToClipboard(it.path) },
                     modifier = Modifier.width(276.dp)
                 )
             }
         }
 
-        // 5. Minimal Windows 11 Status Bar
+        // 5. Status Bar
         HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
         Row(
             modifier = Modifier
@@ -801,7 +855,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
             val leftStatus = buildString {
                 append("$realCount items")
                 if (selCount > 0) {
-                    append("   |   $selCount item selected (${Formatters.formatSize(selBytes)})")
+                    append("   |   $selCount selected (${Formatters.formatSize(selBytes)})")
                 } else if (statusBanner.isNotBlank() && statusBanner != "Ready") {
                     append("   |   $statusBanner")
                 }
@@ -849,7 +903,6 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
         }
     }
 
-    // Dialogs
     when (val dlg = activeDialog) {
         is CommanderDialog.NewFolder -> {
             InputDialog(

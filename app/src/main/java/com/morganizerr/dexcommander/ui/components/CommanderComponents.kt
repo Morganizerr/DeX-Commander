@@ -1,5 +1,6 @@
 package com.morganizerr.dexcommander.ui.components
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -9,8 +10,10 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +22,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +35,7 @@ import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
@@ -46,6 +53,8 @@ import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -53,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,12 +71,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.morganizerr.dexcommander.core.FileOperations
 import com.morganizerr.dexcommander.core.Formatters
 import com.morganizerr.dexcommander.model.FileCategory
 import com.morganizerr.dexcommander.model.FileEntry
@@ -75,8 +90,24 @@ import com.morganizerr.dexcommander.model.PreviewContent
 import com.morganizerr.dexcommander.model.PreviewState
 import com.morganizerr.dexcommander.model.QuickBookmark
 import com.morganizerr.dexcommander.model.SortField
+import com.morganizerr.dexcommander.model.ViewMode
 import com.morganizerr.dexcommander.ui.theme.CommanderColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
+
+data class EntryContextCallbacks(
+    val onOpen: (FileEntry) -> Unit,
+    val onBrowseZip: (FileEntry) -> Unit,
+    val onExtractHere: (FileEntry) -> Unit,
+    val onCompressZip: (FileEntry) -> Unit,
+    val onCopyPath: (FileEntry) -> Unit,
+    val onCopy: (FileEntry) -> Unit,
+    val onCut: (FileEntry) -> Unit,
+    val onRename: (FileEntry) -> Unit,
+    val onDelete: (FileEntry) -> Unit,
+    val onPinToggle: (FileEntry) -> Unit
+)
 
 @Composable
 fun CommandBarButton(
@@ -150,10 +181,7 @@ fun SidebarNavigationPane(
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         defaultItems.forEach { bm ->
-            val isSelected = !isInsideZip && when (bm.label) {
-                "Home" -> false
-                else -> currentPath == bm.path
-            }
+            val isSelected = !isInsideZip && currentPath == bm.path
             SidebarItemRow(
                 label = bm.label,
                 icon = sidebarIconFor(bm.label, false),
@@ -209,7 +237,6 @@ private fun SidebarItemRow(
             .padding(end = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Signature Windows 11 left pill indicator
         Box(
             modifier = Modifier
                 .width(3.dp)
@@ -255,12 +282,16 @@ fun FilePanePanel(
     pane: PaneState,
     isActive: Boolean,
     showPaneLabel: Boolean,
+    viewMode: ViewMode,
+    pinnedPaths: Set<String>,
+    contextCallbacks: EntryContextCallbacks,
     onActivate: () -> Unit,
     onUp: () -> Unit,
     onSortClick: (SortField) -> Unit,
     onEntryClick: (FileEntry, Int) -> Unit,
     onEntryDoubleClick: (FileEntry) -> Unit,
     onToggleSelect: (FileEntry, Int) -> Unit,
+    onContextFocus: (FileEntry, Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val hasMultiSelect = pane.selectedPaths.isNotEmpty()
@@ -270,7 +301,7 @@ fun FilePanePanel(
             .clip(RoundedCornerShape(8.dp))
             .background(CommanderColors.BgPane)
             .border(
-                width = if (isActive) 1.dp else 1.dp,
+                width = 1.dp,
                 color = if (isActive) CommanderColors.BorderActive.copy(alpha = 0.65f) else CommanderColors.Border,
                 shape = RoundedCornerShape(8.dp)
             )
@@ -326,32 +357,32 @@ fun FilePanePanel(
             HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
         }
 
-        // Windows 11 Details view column headers
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (hasMultiSelect) {
-                Spacer(Modifier.width(28.dp))
+        if (viewMode == ViewMode.DETAILS) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (hasMultiSelect) {
+                    Spacer(Modifier.width(28.dp))
+                }
+                SortHeaderCell("Name", SortField.NAME, pane, showDivider = true, modifier = Modifier.weight(1.8f)) {
+                    onSortClick(SortField.NAME)
+                }
+                SortHeaderCell("Date modified", SortField.DATE, pane, showDivider = true, modifier = Modifier.width(148.dp)) {
+                    onSortClick(SortField.DATE)
+                }
+                SortHeaderCell("Type", SortField.TYPE, pane, showDivider = true, modifier = Modifier.width(104.dp)) {
+                    onSortClick(SortField.TYPE)
+                }
+                SortHeaderCell("Size", SortField.SIZE, pane, showDivider = false, modifier = Modifier.width(82.dp), alignEnd = true) {
+                    onSortClick(SortField.SIZE)
+                }
             }
-            SortHeaderCell("Name", SortField.NAME, pane, showDivider = true, modifier = Modifier.weight(1.8f)) {
-                onSortClick(SortField.NAME)
-            }
-            SortHeaderCell("Date modified", SortField.DATE, pane, showDivider = true, modifier = Modifier.width(148.dp)) {
-                onSortClick(SortField.DATE)
-            }
-            SortHeaderCell("Type", SortField.TYPE, pane, showDivider = true, modifier = Modifier.width(104.dp)) {
-                onSortClick(SortField.TYPE)
-            }
-            SortHeaderCell("Size", SortField.SIZE, pane, showDivider = false, modifier = Modifier.width(82.dp), alignEnd = true) {
-                onSortClick(SortField.SIZE)
-            }
+            HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
         }
-        HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
 
-        // File list body
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
                 pane.isLoading -> {
@@ -388,6 +419,32 @@ fun FilePanePanel(
                         modifier = Modifier.align(Alignment.Center)
                     )
                 }
+                viewMode == ViewMode.GRID -> {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 112.dp),
+                        contentPadding = PaddingValues(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        itemsIndexed(pane.visibleEntries, key = { _, it -> it.path }) { idx, entry ->
+                            val isSelected = entry.path in pane.selectedPaths
+                            val isCursor = isActive && idx == pane.cursorIndex
+                            FileGridItem(
+                                entry = entry,
+                                isSelected = isSelected,
+                                isCursor = isCursor,
+                                isPinned = entry.path in pinnedPaths,
+                                isInsideZip = pane.isInsideZip,
+                                contextCallbacks = contextCallbacks,
+                                onClick = { onEntryClick(entry, idx) },
+                                onDoubleClick = { onEntryDoubleClick(entry) },
+                                onLongClick = { onToggleSelect(entry, idx) },
+                                onContextFocus = { onContextFocus(entry, idx) }
+                            )
+                        }
+                    }
+                }
                 else -> {
                     LazyColumn(
                         modifier = Modifier
@@ -403,14 +460,105 @@ fun FilePanePanel(
                                 isSelected = isSelected,
                                 isCursor = isCursor,
                                 showCheckbox = hasMultiSelect,
+                                isPinned = entry.path in pinnedPaths,
+                                isInsideZip = pane.isInsideZip,
+                                contextCallbacks = contextCallbacks,
                                 onClick = { onEntryClick(entry, idx) },
                                 onDoubleClick = { onEntryDoubleClick(entry) },
-                                onToggleSelect = { onToggleSelect(entry, idx) }
+                                onToggleSelect = { onToggleSelect(entry, idx) },
+                                onContextFocus = { onContextFocus(entry, idx) }
                             )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun EntryContextMenu(
+    expanded: Boolean,
+    entry: FileEntry,
+    isPinned: Boolean,
+    isInsideZip: Boolean,
+    callbacks: EntryContextCallbacks,
+    onDismiss: () -> Unit
+) {
+    if (entry.category == FileCategory.PARENT) return
+    val isArchive = !entry.isDirectory && Formatters.isSupportedArchive(entry.name) && !entry.isVirtualZipEntry
+    val isZip = !entry.isDirectory && Formatters.isZipArchive(entry.name) && !entry.isVirtualZipEntry
+
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.background(CommanderColors.BgCard)
+    ) {
+        if (!entry.isVirtualZipEntry) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        if (entry.category == FileCategory.APK) "Install APK" else "Open",
+                        color = CommanderColors.TextPrimary,
+                        fontSize = 13.sp
+                    )
+                },
+                onClick = { onDismiss(); callbacks.onOpen(entry) }
+            )
+        }
+        if (isZip) {
+            DropdownMenuItem(
+                text = { Text("Browse Archive", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                onClick = { onDismiss(); callbacks.onBrowseZip(entry) }
+            )
+        }
+        if (isArchive) {
+            DropdownMenuItem(
+                text = { Text("Extract Here", color = CommanderColors.AccentGreen, fontSize = 13.sp) },
+                onClick = { onDismiss(); callbacks.onExtractHere(entry) }
+            )
+        }
+        if (!entry.isVirtualZipEntry) {
+            DropdownMenuItem(
+                text = { Text("Copy Path", color = CommanderColors.AccentCyan, fontSize = 13.sp) },
+                onClick = { onDismiss(); callbacks.onCopyPath(entry) }
+            )
+        }
+        if (!isInsideZip) {
+            HorizontalDivider(color = CommanderColors.BorderSubtle)
+            DropdownMenuItem(
+                text = { Text("Copy", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                onClick = { onDismiss(); callbacks.onCopy(entry) }
+            )
+            DropdownMenuItem(
+                text = { Text("Cut", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                onClick = { onDismiss(); callbacks.onCut(entry) }
+            )
+            DropdownMenuItem(
+                text = { Text("Compress to ZIP", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                onClick = { onDismiss(); callbacks.onCompressZip(entry) }
+            )
+            DropdownMenuItem(
+                text = { Text("Rename", color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                onClick = { onDismiss(); callbacks.onRename(entry) }
+            )
+            if (entry.isDirectory) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (isPinned) "Unpin from Sidebar" else "Pin to Sidebar",
+                            color = CommanderColors.AccentAmber,
+                            fontSize = 13.sp
+                        )
+                    },
+                    onClick = { onDismiss(); callbacks.onPinToggle(entry) }
+                )
+            }
+            HorizontalDivider(color = CommanderColors.BorderSubtle)
+            DropdownMenuItem(
+                text = { Text("Delete", color = CommanderColors.AccentRed, fontSize = 13.sp) },
+                onClick = { onDismiss(); callbacks.onDelete(entry) }
+            )
         }
     }
 }
@@ -469,10 +617,16 @@ private fun FileRow(
     isSelected: Boolean,
     isCursor: Boolean,
     showCheckbox: Boolean,
+    isPinned: Boolean,
+    isInsideZip: Boolean,
+    contextCallbacks: EntryContextCallbacks,
     onClick: () -> Unit,
     onDoubleClick: () -> Unit,
-    onToggleSelect: () -> Unit
+    onToggleSelect: () -> Unit,
+    onContextFocus: () -> Unit
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
     val bg = when {
         isSelected -> CommanderColors.BgRowSelected
         isCursor -> CommanderColors.BgRowCursor
@@ -483,96 +637,228 @@ private fun FileRow(
     val typeLabel = when {
         entry.category == FileCategory.PARENT -> ""
         entry.isDirectory -> "Folder"
-        entry.category == FileCategory.ZIP -> "ZIP Archive"
+        entry.category == FileCategory.ZIP -> "${entry.extension.uppercase().ifBlank { "ZIP" }} Archive"
         entry.category == FileCategory.APK -> "APK"
         entry.extension.isNotBlank() -> "${entry.extension.uppercase()} File"
         else -> "File"
     }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(36.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(bg)
-            .combinedClickable(
-                onClick = onClick,
-                onDoubleClick = onDoubleClick,
-                onLongClick = onToggleSelect
-            )
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (showCheckbox) {
-            if (entry.category == FileCategory.PARENT) {
-                Spacer(Modifier.width(28.dp))
-            } else {
-                Checkbox(
-                    checked = isSelected,
-                    onCheckedChange = { onToggleSelect() },
-                    modifier = Modifier.size(20.dp).padding(end = 8.dp),
-                    colors = CheckboxDefaults.colors(
-                        checkedColor = CommanderColors.AccentCyan,
-                        uncheckedColor = CommanderColors.TextMuted,
-                        checkmarkColor = CommanderColors.BgRoot
+    Box {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(36.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(bg)
+                .pointerInput(entry.path) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                onContextFocus()
+                                menuExpanded = true
+                            }
+                        }
+                    }
+                }
+                .combinedClickable(
+                    onClick = onClick,
+                    onDoubleClick = onDoubleClick,
+                    onLongClick = onToggleSelect
+                )
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (showCheckbox) {
+                if (entry.category == FileCategory.PARENT) {
+                    Spacer(Modifier.width(28.dp))
+                } else {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onToggleSelect() },
+                        modifier = Modifier.size(20.dp).padding(end = 8.dp),
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = CommanderColors.AccentCyan,
+                            uncheckedColor = CommanderColors.TextMuted,
+                            checkmarkColor = CommanderColors.BgRoot
+                        )
                     )
+                }
+            }
+
+            Row(
+                modifier = Modifier.weight(1.8f).padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(19.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = entry.name,
+                    color = if (entry.isHidden && entry.category != FileCategory.PARENT) CommanderColors.TextSecondary else CommanderColors.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = if (entry.isDirectory) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Text(
+                text = if (entry.category == FileCategory.PARENT) "" else Formatters.formatDate(entry.lastModifiedMs),
+                color = CommanderColors.TextSecondary,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                modifier = Modifier.width(148.dp).padding(end = 8.dp)
+            )
+
+            Text(
+                text = typeLabel,
+                color = CommanderColors.TextSecondary,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width(104.dp).padding(end = 8.dp)
+            )
+
+            Text(
+                text = when {
+                    entry.category == FileCategory.PARENT -> ""
+                    entry.isDirectory -> ""
+                    else -> Formatters.formatSize(entry.sizeBytes)
+                },
+                color = CommanderColors.TextSecondary,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                modifier = Modifier.width(82.dp),
+                textAlign = TextAlign.End
+            )
+        }
+
+        EntryContextMenu(
+            expanded = menuExpanded,
+            entry = entry,
+            isPinned = isPinned,
+            isInsideZip = isInsideZip,
+            callbacks = contextCallbacks,
+            onDismiss = { menuExpanded = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FileGridItem(
+    entry: FileEntry,
+    isSelected: Boolean,
+    isCursor: Boolean,
+    isPinned: Boolean,
+    isInsideZip: Boolean,
+    contextCallbacks: EntryContextCallbacks,
+    onClick: () -> Unit,
+    onDoubleClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onContextFocus: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val bg = when {
+        isSelected -> CommanderColors.BgRowSelected
+        isCursor -> CommanderColors.BgRowCursor
+        else -> CommanderColors.BgCard.copy(alpha = 0.45f)
+    }
+    val (icon, tint) = iconForCategory(entry.category)
+
+    val thumbnail by produceState<Bitmap?>(initialValue = null, entry.path) {
+        if (!entry.isVirtualZipEntry && Formatters.isImagePreviewable(entry.extension)) {
+            value = withContext(Dispatchers.IO) { FileOperations.loadThumbnail(entry.path, 200) }
+        }
+    }
+
+    Box {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(bg)
+                .border(
+                    width = 1.dp,
+                    color = if (isSelected) CommanderColors.AccentCyan.copy(alpha = 0.7f) else CommanderColors.BorderSubtle,
+                    shape = RoundedCornerShape(8.dp)
+                )
+                .pointerInput(entry.path) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                onContextFocus()
+                                menuExpanded = true
+                            }
+                        }
+                    }
+                }
+                .combinedClickable(
+                    onClick = onClick,
+                    onDoubleClick = onDoubleClick,
+                    onLongClick = onLongClick
+                )
+                .padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1.25f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(CommanderColors.BgInput),
+                contentAlignment = Alignment.Center
+            ) {
+                val bmp = thumbnail
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = entry.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = entry.name,
+                color = CommanderColors.TextPrimary,
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                lineHeight = 14.sp
+            )
+            if (!entry.isDirectory && entry.category != FileCategory.PARENT) {
+                Text(
+                    text = Formatters.formatSize(entry.sizeBytes),
+                    color = CommanderColors.TextMuted,
+                    fontSize = 10.sp,
+                    maxLines = 1
                 )
             }
         }
 
-        // Name column
-        Row(
-            modifier = Modifier.weight(1.8f).padding(end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(19.dp)
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = entry.name,
-                color = if (entry.isHidden && entry.category != FileCategory.PARENT) CommanderColors.TextSecondary else CommanderColors.TextPrimary,
-                fontSize = 13.sp,
-                fontWeight = if (entry.isDirectory) FontWeight.Medium else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        // Date modified column
-        Text(
-            text = if (entry.category == FileCategory.PARENT) "" else Formatters.formatDate(entry.lastModifiedMs),
-            color = CommanderColors.TextSecondary,
-            fontSize = 11.5.sp,
-            maxLines = 1,
-            modifier = Modifier.width(148.dp).padding(end = 8.dp)
-        )
-
-        // Type column
-        Text(
-            text = typeLabel,
-            color = CommanderColors.TextSecondary,
-            fontSize = 11.5.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(104.dp).padding(end = 8.dp)
-        )
-
-        // Size column
-        Text(
-            text = when {
-                entry.category == FileCategory.PARENT -> ""
-                entry.isDirectory -> ""
-                else -> Formatters.formatSize(entry.sizeBytes)
-            },
-            color = CommanderColors.TextSecondary,
-            fontSize = 11.5.sp,
-            maxLines = 1,
-            modifier = Modifier.width(82.dp),
-            textAlign = androidx.compose.ui.text.style.TextAlign.End
+        EntryContextMenu(
+            expanded = menuExpanded,
+            entry = entry,
+            isPinned = isPinned,
+            isInsideZip = isInsideZip,
+            callbacks = contextCallbacks,
+            onDismiss = { menuExpanded = false }
         )
     }
 }
@@ -599,6 +885,7 @@ fun PreviewInspectorPanel(
     onOpenExternal: (FileEntry) -> Unit,
     onEnterZip: (FileEntry) -> Unit,
     onExtractOpposite: (FileEntry) -> Unit,
+    onCopyPath: (FileEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var contentsExpanded by remember { mutableStateOf(true) }
@@ -646,7 +933,8 @@ fun PreviewInspectorPanel(
             Text(
                 text = "Select a file to view details & preview",
                 color = CommanderColors.TextMuted,
-                fontSize = 11.sp
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center
             )
         }
         return
@@ -659,8 +947,6 @@ fun PreviewInspectorPanel(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-
-        // Header icon + full untruncated filename
         val (icon, tint) = iconForCategory(entry.category)
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -690,10 +976,9 @@ fun PreviewInspectorPanel(
 
         Spacer(Modifier.height(16.dp))
 
-        // Metadata rows
         val typeText = when {
             entry.isDirectory -> "Folder"
-            entry.category == FileCategory.ZIP -> "ZIP archive"
+            entry.category == FileCategory.ZIP -> "${entry.extension.uppercase().ifBlank { "ZIP" }} archive"
             entry.category == FileCategory.APK -> "APK package"
             else -> entry.extension.uppercase().ifBlank { "File" }
         }
@@ -714,10 +999,12 @@ fun PreviewInspectorPanel(
         }
         MetaLine("Access", accessText)
 
-        // Primary action buttons (full width, clean Windows 11 style)
         val canOpen = !entry.isDirectory && !entry.isVirtualZipEntry
+        val isApk = entry.category == FileCategory.APK && !entry.isVirtualZipEntry
+        val isArchive = !entry.isDirectory && Formatters.isSupportedArchive(entry.name) && !entry.isVirtualZipEntry
         val isZip = !entry.isDirectory && Formatters.isZipArchive(entry.name) && !entry.isVirtualZipEntry
-        if (canOpen || isZip) {
+
+        if (canOpen || isArchive) {
             Spacer(Modifier.height(16.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -729,12 +1016,12 @@ fun PreviewInspectorPanel(
                             .weight(1f)
                             .height(34.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(CommanderColors.AccentCyan)
+                            .background(if (isApk) CommanderColors.AccentGreen else CommanderColors.AccentCyan)
                             .clickable { onOpenExternal(entry) },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Open",
+                            text = if (isApk) "Install APK" else "Open",
                             color = Color(0xFF0A0A0A),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -742,7 +1029,7 @@ fun PreviewInspectorPanel(
                         )
                     }
                 }
-                if (isZip) {
+                if (isArchive) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -763,31 +1050,61 @@ fun PreviewInspectorPanel(
                     }
                 }
             }
-            if (isZip) {
-                Spacer(Modifier.height(8.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(32.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(CommanderColors.BgInput)
-                        .border(1.dp, CommanderColors.BorderSubtle, RoundedCornerShape(6.dp))
-                        .clickable { onEnterZip(entry) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Browse archive",
-                        color = CommanderColors.TextSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1
-                    )
-                }
+        }
+
+        if (isZip) {
+            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(CommanderColors.BgInput)
+                    .border(1.dp, CommanderColors.BorderSubtle, RoundedCornerShape(6.dp))
+                    .clickable { onEnterZip(entry) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Browse archive",
+                    color = CommanderColors.TextSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1
+                )
             }
         }
 
-        Spacer(Modifier.height(18.dp))
+        if (!entry.isVirtualZipEntry) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(CommanderColors.BgInput)
+                    .border(1.dp, CommanderColors.BorderSubtle, RoundedCornerShape(6.dp))
+                    .clickable { onCopyPath(entry) },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ContentCopy,
+                    contentDescription = null,
+                    tint = CommanderColors.TextSecondary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Copy Path",
+                    color = CommanderColors.TextSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1
+                )
+            }
+        }
 
-        // Contents / Preview Card
+        Spacer(Modifier.height(16.dp))
+
+        // Contents / Preview / APK Info Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -809,8 +1126,29 @@ fun PreviewInspectorPanel(
                         )
                     }
                 }
+                preview.content is PreviewContent.ApkInfo -> {
+                    val apk = preview.content
+                    Text(
+                        text = "APK Details",
+                        color = CommanderColors.AccentGreen,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    MetaLine("App", apk.appLabel)
+                    MetaLine("Version", "${apk.versionName} (${apk.versionCode})")
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = apk.packageName,
+                        color = CommanderColors.TextMuted,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 preview.content is PreviewContent.Archive -> {
-                    val zip = preview.content
+                    val arc = preview.content
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -820,13 +1158,13 @@ fun PreviewInspectorPanel(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                text = "Contents",
+                                text = "${arc.formatLabel} Contents",
                                 color = CommanderColors.TextPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "${zip.entryCount} item · ${Formatters.formatSize(zip.totalUncompressed)} uncompressed",
+                                text = "${arc.entryCount} item · ${Formatters.formatSize(arc.totalUncompressed)} uncompressed",
                                 color = CommanderColors.TextMuted,
                                 fontSize = 10.sp
                             )
@@ -843,7 +1181,7 @@ fun PreviewInspectorPanel(
                         HorizontalDivider(color = CommanderColors.BorderSubtle)
                         Spacer(Modifier.height(8.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            zip.sampleEntries.take(12).forEach { line ->
+                            arc.sampleEntries.take(12).forEach { line ->
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -863,9 +1201,9 @@ fun PreviewInspectorPanel(
                                     )
                                 }
                             }
-                            if (zip.entryCount > 12) {
+                            if (arc.entryCount > 12) {
                                 Text(
-                                    text = "+${zip.entryCount - 12} more items",
+                                    text = "+${arc.entryCount - 12} more items",
                                     color = CommanderColors.TextMuted,
                                     fontSize = 10.sp
                                 )

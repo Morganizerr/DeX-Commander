@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 
 enum class PaneSide { LEFT, RIGHT }
 
+enum class ViewMode { DETAILS, GRID }
+
 enum class SortField(val label: String) {
     NAME("Name"),
     DATE("Date modified"),
@@ -50,6 +52,7 @@ data class PaneState(
     val entries: List<FileEntry> = emptyList(),
     val selectedPaths: Set<String> = emptySet(),
     val cursorIndex: Int = 0,
+    val anchorIndex: Int = 0,
     val searchQuery: String = "",
     val sortField: SortField = SortField.NAME,
     val sortAscending: Boolean = true,
@@ -89,10 +92,17 @@ sealed class PreviewContent {
     data class Text(val content: String, val truncated: Boolean) : PreviewContent()
     data class Image(val bitmap: Bitmap, val width: Int, val height: Int) : PreviewContent()
     data class Archive(
+        val formatLabel: String,
         val entryCount: Int,
         val totalUncompressed: Long,
         val totalCompressed: Long,
         val sampleEntries: List<String>
+    ) : PreviewContent()
+    data class ApkInfo(
+        val appLabel: String,
+        val packageName: String,
+        val versionName: String,
+        val versionCode: Long
     ) : PreviewContent()
     data class Binary(val description: String) : PreviewContent()
     data class Error(val message: String) : PreviewContent()

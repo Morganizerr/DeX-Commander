@@ -2,6 +2,7 @@ package com.morganizerr.dexcommander.core
 
 import android.content.Context
 import com.morganizerr.dexcommander.model.SortField
+import com.morganizerr.dexcommander.model.ViewMode
 
 class CommanderPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("dex_commander_prefs", Context.MODE_PRIVATE)
@@ -19,7 +20,6 @@ class CommanderPrefs(context: Context) {
         get() = prefs.getBoolean("show_hidden", false)
         set(value) = prefs.edit().putBoolean("show_hidden", value).apply()
 
-    // New default key so existing v1.0.0 installs get the clean single-pane Windows Explorer look by default
     var dualPane: Boolean
         get() = prefs.getBoolean("dual_pane_v2", false)
         set(value) = prefs.edit().putBoolean("dual_pane_v2", value).apply()
@@ -27,6 +27,12 @@ class CommanderPrefs(context: Context) {
     var showPreview: Boolean
         get() = prefs.getBoolean("show_preview", true)
         set(value) = prefs.edit().putBoolean("show_preview", value).apply()
+
+    var viewMode: ViewMode
+        get() = runCatching {
+            ViewMode.valueOf(prefs.getString("view_mode", ViewMode.DETAILS.name) ?: ViewMode.DETAILS.name)
+        }.getOrDefault(ViewMode.DETAILS)
+        set(value) = prefs.edit().putString("view_mode", value.name).apply()
 
     var sortField: SortField
         get() = runCatching {

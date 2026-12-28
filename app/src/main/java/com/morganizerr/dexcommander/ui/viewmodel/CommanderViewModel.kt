@@ -1,8 +1,12 @@
 package com.morganizerr.dexcommander.ui.viewmodel
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
@@ -22,6 +26,7 @@ import com.morganizerr.dexcommander.model.PreviewState
 import com.morganizerr.dexcommander.model.QuickBookmark
 import com.morganizerr.dexcommander.model.SortField
 import com.morganizerr.dexcommander.model.StorageStats
+import com.morganizerr.dexcommander.model.ViewMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,6 +71,9 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _showHidden = MutableStateFlow(prefs.showHidden)
     val showHidden: StateFlow<Boolean> = _showHidden.asStateFlow()
+
+    private val _viewMode = MutableStateFlow(prefs.viewMode)
+    val viewMode: StateFlow<ViewMode> = _viewMode.asStateFlow()
 
     private val _clipboard = MutableStateFlow<ClipboardState?>(null)
     val clipboard: StateFlow<ClipboardState?> = _clipboard.asStateFlow()
@@ -115,10 +123,13 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
     fun togglePinCurrentFolder() {
         val pane = activePaneFlow().value
         if (pane.isInsideZip) {
-            notifyStatus("Cannot pin a folder inside a ZIP")
+            notifyStatus("Cannot pin a folder inside an archive")
             return
         }
-        val path = pane.currentPath
+        togglePinPath(pane.currentPath)
+    }
+
+    fun togglePinPath(path: String) {
         val updated = _pinnedPaths.value.toMutableSet()
         if (updated.contains(path)) {
             updated.remove(path)
@@ -129,6 +140,13 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         }
         _pinnedPaths.value = updated
         prefs.pinnedPaths = updated
+    }
+
+    fun copyPathToClipboard(path: String) {
+        val ctx = getApplication<Application>()
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("Path", path))
+        notifyStatus("Path copied: $path")
     }
 
     private fun paneFlow(side: PaneSide) = if (side == PaneSide.LEFT) _leftPane else _rightPane
@@ -171,6 +189,13 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
                 if (it.category != FileCategory.PARENT) loadPreviewFor(it)
             }
         }
+    }
+
+    fun toggleViewMode() {
+        val next = if (_viewMode.value == ViewMode.DETAILS) ViewMode.GRID else ViewMode.DETAILS
+        _viewMode.value = next
+        prefs.viewMode = next
+        notifyStatus(if (next == ViewMode.GRID) "Grid view" else "Details view")
     }
 
     fun toggleShowHidden() {
@@ -263,10 +288,12 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             zipSubPath = "",
             selectedPaths = emptySet(),
             cursorIndex = 0,
+            anchorIndex = 0,
             searchQuery = "",
             historyBack = updatedHistory,
             historyForward = emptyList()
         )
+        _preview.value = PreviewState()
         if (side == PaneSide.LEFT) prefs.leftPath = path else prefs.rightPath = path
         reloadPane(side)
     }
@@ -285,6 +312,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             historyForward = (state.historyForward + state.currentPath).takeLast(30),
             selectedPaths = emptySet(),
             cursorIndex = 0,
+            anchorIndex = 0,
             searchQuery = ""
         )
         if (side == PaneSide.LEFT) prefs.leftPath = prev else prefs.rightPath = prev
@@ -302,6 +330,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             historyForward = state.historyForward.dropLast(1),
             selectedPaths = emptySet(),
             cursorIndex = 0,
+            anchorIndex = 0,
             searchQuery = ""
         )
         if (side == PaneSide.LEFT) prefs.leftPath = next else prefs.rightPath = next
@@ -322,6 +351,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
                     zipSubPath = parentSub,
                     selectedPaths = emptySet(),
                     cursorIndex = 0,
+                    anchorIndex = 0,
                     searchQuery = ""
                 )
                 reloadPane(side)
@@ -343,16 +373,58 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             zipSubPath = subPath.trim('/'),
             selectedPaths = emptySet(),
             cursorIndex = 0,
+            anchorIndex = 0,
             searchQuery = ""
         )
         reloadPane(side)
         notifyStatus("Browsing ZIP: ${File(zipPath).name}")
     }
 
-    fun onEntryClicked(side: PaneSide, entry: FileEntry, index: Int) {
+    fun onEntryClicked(
+        side: PaneSide,
+        entry: FileEntry,
+        index: Int,
+        isCtrl: Boolean = false,
+        isShift: Boolean = false
+    ) {
         setActivePane(side)
         val flow = paneFlow(side)
-        flow.value = flow.value.copy(cursorIndex = index)
+        val state = flow.value
+
+        when {
+            isShift && entry.category != FileCategory.PARENT -> {
+                val list = state.visibleEntries
+                val start = state.anchorIndex.coerceIn(0, (list.size - 1).coerceAtLeast(0))
+                val end = index.coerceIn(0, (list.size - 1).coerceAtLeast(0))
+                val range = if (start <= end) start..end else end..start
+                val rangePaths = range
+                    .mapNotNull { list.getOrNull(it) }
+                    .filter { it.category != FileCategory.PARENT }
+                    .map { it.path }
+                    .toSet()
+                flow.value = state.copy(
+                    selectedPaths = if (isCtrl) state.selectedPaths + rangePaths else rangePaths,
+                    cursorIndex = index
+                )
+            }
+            isCtrl && entry.category != FileCategory.PARENT -> {
+                val next = state.selectedPaths.toMutableSet()
+                if (next.contains(entry.path)) next.remove(entry.path) else next.add(entry.path)
+                flow.value = state.copy(
+                    selectedPaths = next,
+                    cursorIndex = index,
+                    anchorIndex = index
+                )
+            }
+            else -> {
+                flow.value = state.copy(
+                    cursorIndex = index,
+                    anchorIndex = index,
+                    selectedPaths = if (state.selectedPaths.isNotEmpty() && entry.path !in state.selectedPaths) emptySet() else state.selectedPaths
+                )
+            }
+        }
+
         if (entry.category != FileCategory.PARENT) {
             loadPreviewFor(entry)
         } else {
@@ -387,8 +459,17 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         val flow = paneFlow(side)
         val next = flow.value.selectedPaths.toMutableSet()
         if (next.contains(entry.path)) next.remove(entry.path) else next.add(entry.path)
-        flow.value = flow.value.copy(selectedPaths = next, cursorIndex = index)
+        flow.value = flow.value.copy(selectedPaths = next, cursorIndex = index, anchorIndex = index)
         loadPreviewFor(entry)
+    }
+
+    fun focusForContextMenu(side: PaneSide, entry: FileEntry, index: Int) {
+        setActivePane(side)
+        val flow = paneFlow(side)
+        val state = flow.value
+        val nextSelected = if (entry.path in state.selectedPaths) state.selectedPaths else emptySet()
+        flow.value = state.copy(cursorIndex = index, anchorIndex = index, selectedPaths = nextSelected)
+        if (entry.category != FileCategory.PARENT) loadPreviewFor(entry)
     }
 
     fun selectAll(side: PaneSide = _activeSide.value) {
@@ -408,7 +489,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         val list = state.visibleEntries
         if (list.isEmpty()) return
         val next = (state.cursorIndex + delta).coerceIn(0, list.lastIndex)
-        flow.value = state.copy(cursorIndex = next)
+        flow.value = state.copy(cursorIndex = next, anchorIndex = next)
         val item = list[next]
         if (item.category != FileCategory.PARENT) loadPreviewFor(item)
     }
@@ -431,7 +512,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
     fun copyToClipboard(mode: ClipboardMode) {
         val pane = getActivePane()
         if (pane.isInsideZip) {
-            notifyStatus("Gunakan tombol Extract untuk menyalin file dari dalam ZIP")
+            notifyStatus("Use Extract to copy files out of a ZIP")
             return
         }
         val targets = getTargetEntries(pane.side)
@@ -444,8 +525,8 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             sourcePaths = targets.map { it.path },
             sourcePane = pane.side
         )
-        val label = if (mode == ClipboardMode.COPY) "disalin ke clipboard" else "siap dipindahkan (Cut)"
-        notifyStatus("${targets.size} item $label")
+        val label = if (mode == ClipboardMode.COPY) "copied to clipboard" else "ready to move (Cut)"
+        notifyStatus("${targets.size} item(s) $label")
     }
 
     fun pasteClipboard() {
@@ -461,14 +542,14 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         val destDir = File(targetPane.currentPath)
         val sources = clip.sourcePaths.map { File(it) }.filter { it.exists() }
         if (sources.isEmpty()) {
-            notifyStatus("File sumber sudah tidak ada")
+            notifyStatus("Source files no longer exist")
             _clipboard.value = null
             return
         }
 
         val isMove = clip.mode == ClipboardMode.CUT
         runBatchOperation(
-            title = if (isMove) "Memindahkan" else "Menyalin",
+            title = if (isMove) "Moving" else "Copying",
             total = sources.size
         ) { onProgress ->
             var ok = 0
@@ -479,7 +560,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
                 ok++
             }
             if (isMove) _clipboard.value = null
-            "$ok item selesai ${if (isMove) "dipindahkan" else "disalin"}"
+            "$ok item(s) ${if (isMove) "moved" else "copied"}"
         }
     }
 
@@ -488,14 +569,14 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         val dstPane = getOppositePane()
         if (srcPane.isInsideZip) {
             if (!isMove && srcPane.activeZipPath != null) {
-                extractZip(srcPane.activeZipPath, dstPane.currentPath)
+                extractArchive(srcPane.activeZipPath, dstPane.currentPath)
             } else {
-                notifyStatus("Tidak bisa memindahkan langsung dari dalam ZIP")
+                notifyStatus("Cannot move directly out of a ZIP")
             }
             return
         }
         if (dstPane.isInsideZip) {
-            notifyStatus("Panel tujuan sedang membuka ZIP — keluar dari ZIP dulu")
+            notifyStatus("Target pane is inside a ZIP — exit it first")
             return
         }
         val targets = getTargetEntries(srcPane.side)
@@ -516,7 +597,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
                 else FileOperations.copyRecursive(f, destDir, overwrite = false)
                 ok++
             }
-            "$ok item ${if (isMove) "dipindahkan" else "disalin"} ke ${destDir.name}"
+            "$ok item(s) ${if (isMove) "moved" else "copied"} to ${destDir.name}"
         }
     }
 
@@ -542,7 +623,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
     fun createTextFile(name: String) {
         val pane = getActivePane()
         if (pane.isInsideZip) {
-            notifyStatus("Cannot create a file inside a ZIP archive")
+            notifyStatus("Cannot create a file inside a ZIP")
             return
         }
         val safeName = name.trim().replace('/', '_').replace('\\', '_')
@@ -590,13 +671,13 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         }
         val targets = getTargetEntries(pane.side)
         if (targets.isEmpty()) return
-        runBatchOperation(title = "Menghapus", total = targets.size) { onProgress ->
+        runBatchOperation(title = "Deleting", total = targets.size) { onProgress ->
             var deleted = 0
             targets.forEachIndexed { i, entry ->
                 onProgress(entry.name, i + 1)
                 if (FileOperations.deleteRecursive(File(entry.path))) deleted++
             }
-            "$deleted item dihapus"
+            "$deleted item(s) deleted"
         }
     }
 
@@ -605,16 +686,16 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         if (pane.isInsideZip) return
         val targets = getTargetEntries(pane.side).map { File(it.path) }.filter { it.exists() }
         if (targets.isEmpty()) {
-            notifyStatus("Pilih file atau folder untuk di-ZIP")
+            notifyStatus("Select files or folders to ZIP")
             return
         }
         val cleanName = archiveName.trim().let {
             if (it.lowercase().endsWith(".zip")) it else "$it.zip"
         }
         val outputZip = File(pane.currentPath, cleanName)
-        runBatchOperation(title = "Kompresi ZIP", total = targets.size) { _ ->
+        runBatchOperation(title = "Creating ZIP", total = targets.size) { _ ->
             val res = FileOperations.createZip(targets, outputZip) { fileName, done, total ->
-                _operation.value = OperationStatus("Kompresi ZIP", fileName, done, total, true)
+                _operation.value = OperationStatus("Creating ZIP", fileName, done, total, true)
             }
             res.getOrThrow()
             "Archive created: ${outputZip.name}"
@@ -623,42 +704,44 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun extractSelectedTo(toOpposite: Boolean) {
         val srcPane = getActivePane()
-        val zipPath = if (srcPane.isInsideZip) {
+        val archivePath = if (srcPane.isInsideZip) {
             srcPane.activeZipPath
         } else {
-            getTargetEntries(srcPane.side).firstOrNull { Formatters.isZipArchive(it.name) }?.path
+            getTargetEntries(srcPane.side).firstOrNull { Formatters.isSupportedArchive(it.name) }?.path
         }
-        if (zipPath == null) {
-            notifyStatus("Select a .zip file first")
+        if (archivePath == null) {
+            notifyStatus("Select a supported archive (.zip, .7z, .tar, .tar.gz, .gz)")
             return
         }
         val targetBase = if (toOpposite && !getOppositePane().isInsideZip) {
             getOppositePane().currentPath
         } else if (srcPane.isInsideZip) {
-            File(zipPath).parent ?: rootPath
+            File(archivePath).parent ?: rootPath
         } else {
             srcPane.currentPath
         }
-        val folderName = File(zipPath).nameWithoutExtension
+        val folderName = Formatters.stripArchiveExtension(File(archivePath).name).ifBlank { "extracted" }
         val destDir = File(targetBase, folderName).absolutePath
-        extractZip(zipPath, destDir)
+        extractArchive(archivePath, destDir)
     }
 
-    fun extractZip(zipPath: String, destDirPath: String) {
-        val zipFile = File(zipPath)
+    fun extractZip(zipPath: String, destDirPath: String) = extractArchive(zipPath, destDirPath)
+
+    fun extractArchive(archivePath: String, destDirPath: String) {
+        val archiveFile = File(archivePath)
         val destDir = File(destDirPath)
-        runBatchOperation(title = "Extract ZIP", total = 1) { _ ->
-            val res = FileOperations.extractZip(zipFile, destDir) { entryName, done, total ->
-                _operation.value = OperationStatus("Extract ${zipFile.name}", entryName, done, total, true)
+        runBatchOperation(title = "Extracting", total = 1) { _ ->
+            val res = FileOperations.extractArchive(archiveFile, destDir) { entryName, done, total ->
+                _operation.value = OperationStatus("Extract ${archiveFile.name}", entryName, done, total, true)
             }
             val count = res.getOrThrow()
-            "$count entri diekstrak ke ${destDir.name}"
+            "$count item(s) extracted to ${destDir.name}"
         }
     }
 
     fun openExternally(entry: FileEntry) {
         if (entry.isVirtualZipEntry) {
-            notifyStatus("Ekstrak dulu untuk membuka dengan aplikasi lain")
+            notifyStatus("Extract first to open with another app")
             return
         }
         try {
@@ -673,9 +756,12 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
                 setDataAndType(uri, Formatters.guessMimeType(entry.extension))
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            ctx.startActivity(Intent.createChooser(intent, "Buka dengan...").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (e: Exception) {
-            Toast.makeText(getApplication(), "Tidak ada aplikasi untuk membuka file ini", Toast.LENGTH_SHORT).show()
+            ctx.startActivity(
+                Intent.createChooser(intent, if (entry.category == FileCategory.APK) "Install APK" else "Open with...")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
+            Toast.makeText(getApplication(), "No app available to open this file", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -687,8 +773,37 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         previewJob?.cancel()
         _preview.value = PreviewState(entry = entry, content = PreviewContent.Empty, isLoading = true)
         previewJob = viewModelScope.launch {
-            val loaded = withContext(Dispatchers.IO) { FileOperations.loadPreview(entry) }
+            val loaded = withContext(Dispatchers.IO) {
+                if (entry.category == FileCategory.APK && !entry.isVirtualZipEntry) {
+                    loadApkInfo(entry.path)
+                } else {
+                    FileOperations.loadPreview(entry)
+                }
+            }
             _preview.value = PreviewState(entry = entry, content = loaded, isLoading = false)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun loadApkInfo(apkPath: String): PreviewContent {
+        return try {
+            val pm = getApplication<Application>().packageManager
+            val info = pm.getPackageArchiveInfo(apkPath, 0)
+                ?: return PreviewContent.Binary("APK package (unable to read metadata)")
+            val appInfo = info.applicationInfo?.apply {
+                sourceDir = apkPath
+                publicSourceDir = apkPath
+            }
+            val label = appInfo?.let { pm.getApplicationLabel(it).toString() } ?: File(apkPath).nameWithoutExtension
+            val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()
+            PreviewContent.ApkInfo(
+                appLabel = label,
+                packageName = info.packageName ?: "unknown",
+                versionName = info.versionName ?: "—",
+                versionCode = vCode
+            )
+        } catch (e: Exception) {
+            PreviewContent.Binary("APK package • ${e.message ?: "error"}")
         }
     }
 
@@ -698,10 +813,10 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         block: suspend (onProgress: (String, Int) -> Unit) -> String
     ) {
         if (_operation.value?.isActive == true) {
-            notifyStatus("Operasi lain sedang berjalan...")
+            notifyStatus("Another operation is running...")
             return
         }
-        _operation.value = OperationStatus(title, "Menyiapkan...", 0, total.coerceAtLeast(1), true)
+        _operation.value = OperationStatus(title, "Preparing...", 0, total.coerceAtLeast(1), true)
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {

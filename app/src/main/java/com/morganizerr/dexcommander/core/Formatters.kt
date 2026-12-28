@@ -13,7 +13,8 @@ object Formatters {
     private val imageExts = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
     private val videoExts = setOf("mp4", "mkv", "avi", "mov", "webm", "3gp", "flv")
     private val audioExts = setOf("mp3", "wav", "ogg", "flac", "m4a", "aac", "opus")
-    private val archiveExts = setOf("zip", "jar", "aar")
+    private val zipExts = setOf("zip", "jar", "aar")
+    private val archiveExts = setOf("zip", "jar", "aar", "tar", "tgz", "gz", "7z")
     private val codeExts = setOf(
         "kt", "kts", "java", "py", "js", "ts", "tsx", "jsx", "c", "cpp", "cc", "h", "hpp",
         "json", "xml", "yml", "yaml", "toml", "ini", "cfg", "conf", "properties", "sh", "bash",
@@ -38,6 +39,8 @@ object Formatters {
 
     fun extensionOf(name: String, isDirectory: Boolean): String {
         if (isDirectory) return "DIR"
+        val lower = name.lowercase(Locale.US)
+        if (lower.endsWith(".tar.gz")) return "tar.gz"
         val dot = name.lastIndexOf('.')
         if (dot <= 0 || dot == name.lastIndex) return ""
         return name.substring(dot + 1).lowercase(Locale.US)
@@ -47,7 +50,7 @@ object Formatters {
         if (isDirectory) return FileCategory.DIR
         val ext = extensionOf(name, false)
         return when {
-            ext in archiveExts -> FileCategory.ZIP
+            ext in archiveExts || ext == "tar.gz" -> FileCategory.ZIP
             ext == "apk" -> FileCategory.APK
             ext in imageExts -> FileCategory.IMAGE
             ext in videoExts -> FileCategory.VIDEO
@@ -67,7 +70,18 @@ object Formatters {
     }
 
     fun isZipArchive(name: String): Boolean {
-        return extensionOf(name, false) in archiveExts
+        return extensionOf(name, false) in zipExts
+    }
+
+    fun isSupportedArchive(name: String): Boolean {
+        val ext = extensionOf(name, false)
+        return ext in archiveExts || ext == "tar.gz"
+    }
+
+    fun stripArchiveExtension(name: String): String {
+        val lower = name.lowercase(Locale.US)
+        return if (lower.endsWith(".tar.gz")) name.dropLast(7)
+        else name.substringBeforeLast('.')
     }
 
     fun guessMimeType(ext: String): String = when (ext.lowercase(Locale.US)) {
@@ -85,6 +99,9 @@ object Formatters {
         "flac" -> "audio/flac"
         "pdf" -> "application/pdf"
         "zip", "jar", "aar" -> "application/zip"
+        "7z" -> "application/x-7z-compressed"
+        "tar" -> "application/x-tar"
+        "gz", "tgz", "tar.gz" -> "application/gzip"
         "apk" -> "application/vnd.android.package-archive"
         "json" -> "application/json"
         "xml" -> "text/xml"
