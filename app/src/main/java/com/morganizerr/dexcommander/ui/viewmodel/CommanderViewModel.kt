@@ -27,6 +27,7 @@ import com.morganizerr.dexcommander.model.QuickBookmark
 import com.morganizerr.dexcommander.model.SortField
 import com.morganizerr.dexcommander.model.StorageStats
 import com.morganizerr.dexcommander.model.ViewMode
+import com.morganizerr.dexcommander.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,6 +75,9 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _viewMode = MutableStateFlow(prefs.viewMode)
     val viewMode: StateFlow<ViewMode> = _viewMode.asStateFlow()
+
+    private val _appTheme = MutableStateFlow(prefs.appTheme)
+    val appTheme: StateFlow<AppTheme> = _appTheme.asStateFlow()
 
     private val _clipboard = MutableStateFlow<ClipboardState?>(null)
     val clipboard: StateFlow<ClipboardState?> = _clipboard.asStateFlow()
@@ -196,6 +200,25 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         _viewMode.value = next
         prefs.viewMode = next
         notifyStatus(if (next == ViewMode.GRID) "Grid view" else "Details view")
+    }
+
+    fun setAppTheme(theme: AppTheme) {
+        _appTheme.value = theme
+        prefs.appTheme = theme
+        notifyStatus("Theme: ${theme.label}")
+    }
+
+    fun smartOpen(entry: FileEntry) {
+        val side = _activeSide.value
+        when {
+            entry.category == FileCategory.PARENT -> goUp(side)
+            entry.isVirtualZipEntry && entry.isDirectory && entry.zipContainerPath != null -> {
+                enterZip(side, entry.zipContainerPath, entry.zipInternalPath ?: "")
+            }
+            entry.isDirectory -> navigateTo(side, entry.path)
+            Formatters.isZipArchive(entry.name) -> enterZip(side, entry.path, "")
+            else -> openExternally(entry)
+        }
     }
 
     fun toggleShowHidden() {

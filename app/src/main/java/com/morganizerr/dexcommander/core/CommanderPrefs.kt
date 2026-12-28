@@ -3,6 +3,7 @@ package com.morganizerr.dexcommander.core
 import android.content.Context
 import com.morganizerr.dexcommander.model.SortField
 import com.morganizerr.dexcommander.model.ViewMode
+import com.morganizerr.dexcommander.ui.theme.AppTheme
 
 class CommanderPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("dex_commander_prefs", Context.MODE_PRIVATE)
@@ -33,6 +34,12 @@ class CommanderPrefs(context: Context) {
             ViewMode.valueOf(prefs.getString("view_mode", ViewMode.DETAILS.name) ?: ViewMode.DETAILS.name)
         }.getOrDefault(ViewMode.DETAILS)
         set(value) = prefs.edit().putString("view_mode", value.name).apply()
+
+    var appTheme: AppTheme
+        get() = runCatching {
+            AppTheme.valueOf(prefs.getString("app_theme", AppTheme.WINDOWS_DARK.name) ?: AppTheme.WINDOWS_DARK.name)
+        }.getOrDefault(AppTheme.WINDOWS_DARK)
+        set(value) = prefs.edit().putString("app_theme", value.name).apply()
 
     var sortField: SortField
         get() = runCatching {

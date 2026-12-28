@@ -1022,7 +1022,7 @@ fun PreviewInspectorPanel(
                     ) {
                         Text(
                             text = if (isApk) "Install APK" else "Open",
-                            color = Color(0xFF0A0A0A),
+                            color = if (CommanderColors.BgRoot.red + CommanderColors.BgRoot.green + CommanderColors.BgRoot.blue > 1.5f) Color.White else Color(0xFF0A0A0A),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1

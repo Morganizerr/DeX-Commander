@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -113,6 +114,7 @@ import com.morganizerr.dexcommander.ui.components.FilePanePanel
 import com.morganizerr.dexcommander.ui.components.OperationProgressBar
 import com.morganizerr.dexcommander.ui.components.PreviewInspectorPanel
 import com.morganizerr.dexcommander.ui.components.SidebarNavigationPane
+import com.morganizerr.dexcommander.ui.theme.AppTheme
 import com.morganizerr.dexcommander.ui.theme.CommanderColors
 import com.morganizerr.dexcommander.ui.theme.DeXCommanderTheme
 import com.morganizerr.dexcommander.ui.viewmodel.CommanderViewModel
@@ -133,7 +135,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            DeXCommanderTheme {
+            val currentTheme by viewModel.appTheme.collectAsState()
+            DeXCommanderTheme(appTheme = currentTheme) {
                 CommanderRootScreen(viewModel)
             }
         }
@@ -166,6 +169,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
     val showPreview by vm.showPreview.collectAsState()
     val showHidden by vm.showHidden.collectAsState()
     val viewMode by vm.viewMode.collectAsState()
+    val currentTheme by vm.appTheme.collectAsState()
     val clipboard by vm.clipboard.collectAsState()
     val preview by vm.preview.collectAsState()
     val operation by vm.operation.collectAsState()
@@ -176,6 +180,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
     var activeDialog by remember { mutableStateOf<CommanderDialog?>(null) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var newMenuExpanded by remember { mutableStateOf(false) }
+    var themeMenuExpanded by remember { mutableStateOf(false) }
     var ctrlHeld by remember { mutableStateOf(false) }
     var shiftHeld by remember { mutableStateOf(false) }
 
@@ -221,7 +226,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
 
     val contextCallbacks = remember(vm) {
         EntryContextCallbacks(
-            onOpen = { vm.openExternally(it) },
+            onOpen = { vm.smartOpen(it) },
             onBrowseZip = { vm.enterZip(activeSide, it.path, "") },
             onExtractHere = {
                 val destName = Formatters.stripArchiveExtension(it.name).ifBlank { "extracted" }
@@ -530,6 +535,50 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 active = showHidden,
                 onClick = { vm.toggleShowHidden() }
             )
+
+            ToolbarDivider()
+
+            Box {
+                CommandBarButton(
+                    icon = Icons.Default.Palette,
+                    label = "Theme",
+                    trailingIcon = Icons.Default.KeyboardArrowDown,
+                    onClick = { themeMenuExpanded = true }
+                )
+                DropdownMenu(
+                    expanded = themeMenuExpanded,
+                    onDismissRequest = { themeMenuExpanded = false },
+                    modifier = Modifier.background(CommanderColors.BgCard)
+                ) {
+                    AppTheme.entries.forEach { theme ->
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(theme.swatch)
+                                    )
+                                    Text(
+                                        text = theme.label + if (currentTheme == theme) "  ✓" else "",
+                                        color = if (currentTheme == theme) CommanderColors.AccentCyan else CommanderColors.TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (currentTheme == theme) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                }
+                            },
+                            onClick = {
+                                vm.setAppTheme(theme)
+                                themeMenuExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
         }
         HorizontalDivider(color = CommanderColors.BorderSubtle, thickness = 1.dp)
 
@@ -825,7 +874,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                     folderName = activeFolderName,
                     folderItemCount = folderEntries.size,
                     folderTotalBytes = folderEntries.filterNot { it.isDirectory }.sumOf { it.sizeBytes },
-                    onOpenExternal = { vm.openExternally(it) },
+                    onOpenExternal = { vm.smartOpen(it) },
                     onEnterZip = { vm.enterZip(activeSide, it.path, "") },
                     onExtractOpposite = {
                         vm.extractSelectedTo(toOpposite = dualPane)
