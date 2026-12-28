@@ -1,5 +1,6 @@
 package com.morganizerr.dexcommander.core
 
+import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
@@ -13,6 +14,27 @@ import java.security.MessageDigest
 data class FileHashes(
     val md5: String,
     val sha256: String
+)
+
+data class DuplicateGroup(
+    val hash: String,
+    val sizeBytes: Long,
+    val files: List<File>
+)
+
+data class DiskUsageItem(
+    val name: String,
+    val path: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long,
+    val itemCount: Int
+)
+
+data class CompareResult(
+    val onlyInLeft: List<String>,
+    val onlyInRight: List<String>,
+    val differentSize: List<Triple<String, Long, Long>>,
+    val identicalCount: Int
 )
 
 object PowerFeatures {
@@ -208,5 +230,164 @@ object PowerFeatures {
             }
         }
         outputFile
+    }
+
+    fun emptyTrash(rootPath: String): Result<Int> = runCatching {
+        val dir = trashDir(rootPath)
+        val children = dir.listFiles() ?: return@runCatching 0
+        var removed = 0
+        children.forEach { child ->
+            if (child.deleteRecursively()) {
+                if (!child.name.endsWith(".meta")) removed++
+            }
+        }
+        removed
+    }
+
+    fun findDuplicates(
+        startDir: File,
+        showHidden: Boolean = false,
+        maxDepth: Int = 5,
+        maxFiles: Int = 1000
+    ): List<DuplicateGroup> {
+        if (!startDir.isDirectory) return emptyList()
+        val allFiles = mutableListOf<File>()
+
+        fun collect(dir: File, depth: Int) {
+            if (depth > maxDepth || allFiles.size >= maxFiles) return
+            val children = try { dir.listFiles() } catch (_: Exception) { null } ?: return
+            for (child in children) {
+                if (!showHidden && child.name.startsWith(".")) continue
+                if (child.name == TRASH_DIR_NAME) continue
+                if (child.isDirectory) {
+                    collect(child, depth + 1)
+                } else if (child.isFile && child.length() > 0L) {
+                    allFiles.add(child)
+                    if (allFiles.size >= maxFiles) return
+                }
+            }
+        }
+
+        collect(startDir, 0)
+        val bySize = allFiles.groupBy { it.length() }.filterValues { it.size > 1 }
+        val groups = mutableListOf<DuplicateGroup>()
+
+        for ((size, candidates) in bySize) {
+            val byHash = mutableMapOf<String, MutableList<File>>()
+            for (f in candidates) {
+                val md5 = runCatching {
+                    val digest = MessageDigest.getInstance("MD5")
+                    BufferedInputStream(FileInputStream(f)).use { bis ->
+                        val buf = ByteArray(32 * 1024)
+                        while (true) {
+                            val read = bis.read(buf)
+                            if (read <= 0) break
+                            digest.update(buf, 0, read)
+                        }
+                    }
+                    digest.digest().joinToString("") { "%02x".format(it) }
+                }.getOrNull() ?: continue
+                byHash.getOrPut(md5) { mutableListOf() }.add(f)
+            }
+            for ((hash, dupes) in byHash) {
+                if (dupes.size > 1) {
+                    groups.add(DuplicateGroup(hash = hash, sizeBytes = size, files = dupes.sortedBy { it.lastModified() }))
+                }
+            }
+        }
+        return groups.sortedByDescending { it.sizeBytes * (it.files.size - 1) }
+    }
+
+    fun analyzeDiskUsage(dir: File, showHidden: Boolean = false): List<DiskUsageItem> {
+        if (!dir.isDirectory) return emptyList()
+        val children = try { dir.listFiles() } catch (_: Exception) { null } ?: return emptyList()
+        val items = mutableListOf<DiskUsageItem>()
+
+        for (child in children) {
+            if (!showHidden && child.name.startsWith(".")) continue
+            if (child.name == TRASH_DIR_NAME) continue
+            if (child.isDirectory) {
+                var total = 0L
+                var count = 0
+                try {
+                    child.walkTopDown().forEach { f ->
+                        if (f.isFile) {
+                            total += f.length()
+                            count++
+                        }
+                    }
+                } catch (_: Exception) {}
+                items.add(DiskUsageItem(child.name, child.absolutePath, true, total, count))
+            } else if (child.isFile) {
+                items.add(DiskUsageItem(child.name, child.absolutePath, false, child.length(), 1))
+            }
+        }
+        return items.sortedByDescending { it.sizeBytes }
+    }
+
+    fun compareDirectories(leftDir: File, rightDir: File, showHidden: Boolean = false): CompareResult {
+        fun snapshot(dir: File): Map<String, Long> {
+            if (!dir.isDirectory) return emptyMap()
+            val list = try { dir.listFiles() } catch (_: Exception) { null } ?: return emptyMap()
+            return list
+                .filter { showHidden || !it.name.startsWith(".") }
+                .filter { it.name != TRASH_DIR_NAME }
+                .associate { it.name to (if (it.isDirectory) -1L else it.length()) }
+        }
+
+        val leftMap = snapshot(leftDir)
+        val rightMap = snapshot(rightDir)
+        val onlyLeft = leftMap.keys.filter { it !in rightMap }.sorted()
+        val onlyRight = rightMap.keys.filter { it !in leftMap }.sorted()
+        val diff = mutableListOf<Triple<String, Long, Long>>()
+        var same = 0
+
+        for ((name, lSize) in leftMap) {
+            val rSize = rightMap[name] ?: continue
+            if (lSize != rSize) diff.add(Triple(name, lSize, rSize)) else same++
+        }
+        return CompareResult(onlyLeft, onlyRight, diff.sortedBy { it.first }, same)
+    }
+
+    fun extract7zWithPassword(
+        archiveFile: File,
+        destDir: File,
+        password: String,
+        onProgress: (String, Int, Int) -> Unit = { _, _, _ -> }
+    ): Result<Int> = runCatching {
+        if (!destDir.exists()) destDir.mkdirs()
+        val destCanonical = destDir.canonicalPath
+        val builder = SevenZFile.builder().setFile(archiveFile)
+        if (password.isNotEmpty()) {
+            builder.setPassword(password.toCharArray())
+        }
+        var extracted = 0
+        builder.get().use { sz ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val entry = sz.nextEntry ?: break
+                val outFile = File(destDir, entry.name)
+                if (!outFile.canonicalPath.startsWith(destCanonical + File.separator) &&
+                    outFile.canonicalPath != destCanonical
+                ) {
+                    continue
+                }
+                if (entry.isDirectory) {
+                    outFile.mkdirs()
+                } else {
+                    outFile.parentFile?.mkdirs()
+                    FileOutputStream(outFile).use { fos ->
+                        while (true) {
+                            val read = sz.read(buf)
+                            if (read <= 0) break
+                            fos.write(buf, 0, read)
+                        }
+                    }
+                    extracted++
+                    onProgress(entry.name, extracted, extracted)
+                }
+            }
+        }
+        extracted
     }
 }

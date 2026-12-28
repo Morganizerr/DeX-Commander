@@ -36,4 +36,9 @@
     <string name="menu_refresh">Muat Ulang</string>
     <string name="status_clear_selection">Batal pilih</string>
     <string name="status_free">tersisa</string>
+    <string name="menu_duplicates">Cari File Duplikat</string>
+    <string name="menu_disk_usage">Analisis Ukuran Folder</string>
+    <string name="menu_compare_panels">Bandingkan Panel</string>
+    <string name="menu_empty_trash">Kosongkan Sampah</string>
+    <string name="action_undo">Urungkan</string>
 </resources>

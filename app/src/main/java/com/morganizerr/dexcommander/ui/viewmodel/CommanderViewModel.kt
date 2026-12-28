@@ -12,6 +12,9 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.morganizerr.dexcommander.core.CommanderPrefs
+import com.morganizerr.dexcommander.core.CompareResult
+import com.morganizerr.dexcommander.core.DiskUsageItem
+import com.morganizerr.dexcommander.core.DuplicateGroup
 import com.morganizerr.dexcommander.core.FileHashes
 import com.morganizerr.dexcommander.core.FileOperations
 import com.morganizerr.dexcommander.core.Formatters
@@ -39,6 +42,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+
+sealed class UndoAction(val label: String) {
+    data class Trashed(val trashedPaths: List<String>) : UndoAction("Undo Trash")
+    data class Moved(val moves: List<Pair<String, String>>) : UndoAction("Undo Move")
+}
 
 class CommanderViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = CommanderPrefs(application)
@@ -165,6 +173,24 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _pendingExternalFile = MutableStateFlow<String?>(null)
     val pendingExternalFile: StateFlow<String?> = _pendingExternalFile.asStateFlow()
+
+    private val _lastUndo = MutableStateFlow<UndoAction?>(null)
+    val lastUndo: StateFlow<UndoAction?> = _lastUndo.asStateFlow()
+
+    private val _duplicateGroups = MutableStateFlow<List<DuplicateGroup>>(emptyList())
+    val duplicateGroups: StateFlow<List<DuplicateGroup>> = _duplicateGroups.asStateFlow()
+
+    private val _isScanningDuplicates = MutableStateFlow(false)
+    val isScanningDuplicates: StateFlow<Boolean> = _isScanningDuplicates.asStateFlow()
+
+    private val _diskUsageItems = MutableStateFlow<List<DiskUsageItem>>(emptyList())
+    val diskUsageItems: StateFlow<List<DiskUsageItem>> = _diskUsageItems.asStateFlow()
+
+    private val _isAnalyzingDisk = MutableStateFlow(false)
+    val isAnalyzingDisk: StateFlow<Boolean> = _isAnalyzingDisk.asStateFlow()
+
+    private val _compareResult = MutableStateFlow<CompareResult?>(null)
+    val compareResult: StateFlow<CompareResult?> = _compareResult.asStateFlow()
 
     fun setPendingExternalFile(path: String?) {
         _pendingExternalFile.value = path
@@ -670,14 +696,19 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             title = "Moving → ${destDir.name}",
             total = validSources.size
         ) { onProgress ->
-            var moved = 0
+            val recordedMoves = mutableListOf<Pair<String, String>>()
             validSources.forEachIndexed { i, src ->
+                val origParent = src.parentFile?.absolutePath
                 onProgress(src.name, i + 1)
-                if (runCatching { FileOperations.moveRecursive(src, destDir, overwrite = false) }.isSuccess) {
-                    moved++
+                val movedFile = runCatching { FileOperations.moveRecursive(src, destDir, overwrite = false) }.getOrNull()
+                if (movedFile != null && origParent != null) {
+                    recordedMoves.add(movedFile.absolutePath to origParent)
                 }
             }
-            "$moved item(s) moved to ${destDir.name}"
+            if (recordedMoves.isNotEmpty()) {
+                _lastUndo.value = UndoAction.Moved(recordedMoves)
+            }
+            "${recordedMoves.size} item(s) moved to ${destDir.name}"
         }
     }
 
@@ -914,12 +945,148 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         val targets = getTargetEntries(pane.side)
         if (targets.isEmpty()) return
         runBatchOperation(title = "Moving to Trash", total = targets.size) { onProgress ->
-            var moved = 0
+            val trashedPaths = mutableListOf<String>()
             targets.forEachIndexed { i, entry ->
                 onProgress(entry.name, i + 1)
-                if (PowerFeatures.moveToTrash(File(entry.path), rootPath).isSuccess) moved++
+                PowerFeatures.moveToTrash(File(entry.path), rootPath).onSuccess { dest ->
+                    trashedPaths.add(dest.absolutePath)
+                }
             }
-            "$moved item(s) moved to Trash"
+            if (trashedPaths.isNotEmpty()) {
+                _lastUndo.value = UndoAction.Trashed(trashedPaths)
+            }
+            "${trashedPaths.size} item(s) moved to Trash"
+        }
+    }
+
+    fun undoLastAction() {
+        val action = _lastUndo.value ?: return
+        _lastUndo.value = null
+        when (action) {
+            is UndoAction.Trashed -> {
+                runBatchOperation(title = "Undo Trash", total = action.trashedPaths.size) { onProgress ->
+                    var ok = 0
+                    action.trashedPaths.forEachIndexed { i, p ->
+                        val f = File(p)
+                        onProgress(f.name.substringAfter("__", f.name), i + 1)
+                        if (f.exists() && PowerFeatures.restoreFromTrash(f, rootPath).isSuccess) ok++
+                    }
+                    "$ok item(s) restored"
+                }
+            }
+            is UndoAction.Moved -> {
+                runBatchOperation(title = "Undo Move", total = action.moves.size) { onProgress ->
+                    var ok = 0
+                    action.moves.forEachIndexed { i, (currentPath, origParent) ->
+                        val f = File(currentPath)
+                        onProgress(f.name, i + 1)
+                        if (f.exists() && runCatching { FileOperations.moveRecursive(f, File(origParent), overwrite = false) }.isSuccess) {
+                            ok++
+                        }
+                    }
+                    "$ok item(s) moved back"
+                }
+            }
+        }
+    }
+
+    fun dismissUndo() {
+        _lastUndo.value = null
+    }
+
+    fun emptyTrash() {
+        runBatchOperation(title = "Emptying Trash", total = 1) { _ ->
+            val count = PowerFeatures.emptyTrash(rootPath).getOrThrow()
+            _lastUndo.value = null
+            "Trash emptied ($count item(s))"
+        }
+    }
+
+    fun scanDuplicatesInActivePane() {
+        val pane = getActivePane()
+        if (pane.isInsideZip) return
+        _isScanningDuplicates.value = true
+        _duplicateGroups.value = emptyList()
+        viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) {
+                PowerFeatures.findDuplicates(File(pane.currentPath), showHidden = _showHidden.value)
+            }
+            _duplicateGroups.value = found
+            _isScanningDuplicates.value = false
+        }
+    }
+
+    fun trashExtraDuplicates() {
+        val extras = _duplicateGroups.value.flatMap { it.files.drop(1) }.filter { it.exists() }
+        if (extras.isEmpty()) return
+        runBatchOperation(title = "Removing duplicates", total = extras.size) { onProgress ->
+            val trashedPaths = mutableListOf<String>()
+            extras.forEachIndexed { i, file ->
+                onProgress(file.name, i + 1)
+                PowerFeatures.moveToTrash(file, rootPath).onSuccess { dest ->
+                    trashedPaths.add(dest.absolutePath)
+                }
+            }
+            if (trashedPaths.isNotEmpty()) _lastUndo.value = UndoAction.Trashed(trashedPaths)
+            _duplicateGroups.value = emptyList()
+            "${trashedPaths.size} duplicate(s) moved to Trash"
+        }
+    }
+
+    fun analyzeDiskUsageInActivePane() {
+        val pane = getActivePane()
+        if (pane.isInsideZip) return
+        _isAnalyzingDisk.value = true
+        _diskUsageItems.value = emptyList()
+        viewModelScope.launch {
+            val items = withContext(Dispatchers.IO) {
+                PowerFeatures.analyzeDiskUsage(File(pane.currentPath), showHidden = _showHidden.value)
+            }
+            _diskUsageItems.value = items
+            _isAnalyzingDisk.value = false
+        }
+    }
+
+    fun compareDualPanels() {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                PowerFeatures.compareDirectories(
+                    leftDir = File(_leftPane.value.currentPath),
+                    rightDir = File(_rightPane.value.currentPath),
+                    showHidden = _showHidden.value
+                )
+            }
+            _compareResult.value = res
+        }
+    }
+
+    fun extractSelectedWithPassword(toOpposite: Boolean, password: String) {
+        val srcPane = getActivePane()
+        val archivePath = if (srcPane.isInsideZip) {
+            srcPane.activeZipPath
+        } else {
+            getTargetEntries(srcPane.side).firstOrNull { Formatters.isSupportedArchive(it.name) }?.path
+        } ?: return
+        val targetBase = if (toOpposite && !getOppositePane().isInsideZip) {
+            getOppositePane().currentPath
+        } else if (srcPane.isInsideZip) {
+            File(archivePath).parent ?: rootPath
+        } else {
+            srcPane.currentPath
+        }
+        val archiveFile = File(archivePath)
+        val folderName = Formatters.stripArchiveExtension(archiveFile.name).ifBlank { "extracted" }
+        val destDir = File(targetBase, folderName)
+
+        if (archiveFile.name.lowercase().endsWith(".7z") && password.isNotEmpty()) {
+            runBatchOperation(title = "Extracting .7z", total = 1) { _ ->
+                val count = PowerFeatures.extract7zWithPassword(archiveFile, destDir, password) { name, done, total ->
+                    _operation.value = OperationStatus("Extract ${archiveFile.name}", name, done, total.coerceAtLeast(1), true)
+                }.getOrThrow()
+                "$count item(s) extracted to ${destDir.name}"
+            }
+        } else {
+            extractArchive(archivePath, destDir.absolutePath)
         }
     }
 

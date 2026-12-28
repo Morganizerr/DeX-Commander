@@ -6,7 +6,8 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.draganddrop.dragAndDropSource
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.draganddrop.DragAndDropTransferData
@@ -79,7 +80,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -378,6 +381,42 @@ private fun sidebarIconFor(label: String, isPinned: Boolean): ImageVector {
 }
 
 private const val DX_DRAG_LABEL = "dx_archiver_paths"
+private const val DRAG_HOLD_DELAY_MS = 220L
+
+@OptIn(ExperimentalFoundationApi::class)
+private fun Modifier.delayedMultiDragSource(
+    enabled: Boolean,
+    dragPathsState: State<List<String>>
+): Modifier {
+    if (!enabled) return this
+    return this.dragAndDropSource {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val downTime = down.uptimeMillis
+            val downPos = down.position
+            val dragThresholdPx = viewConfiguration.touchSlop.coerceAtLeast(12f) * 2.5f
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) break
+                val elapsed = change.uptimeMillis - downTime
+                val movedDistance = (change.position - downPos).getDistance()
+                if (elapsed >= DRAG_HOLD_DELAY_MS && movedDistance >= dragThresholdPx) {
+                    val paths = dragPathsState.value.distinct().filter { it.isNotBlank() }
+                    if (paths.isNotEmpty()) {
+                        change.consume()
+                        startTransfer(
+                            DragAndDropTransferData(
+                                clipData = ClipData.newPlainText(DX_DRAG_LABEL, paths.joinToString("\n"))
+                            )
+                        )
+                    }
+                    break
+                }
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -844,6 +883,7 @@ private fun FileRow(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val canDrag = !isInsideZip && entry.category != FileCategory.PARENT && !entry.isVirtualZipEntry
+    val dragPathsState = rememberUpdatedState(dragPaths)
     var hovered by remember { mutableStateOf(false) }
 
     val bg = when {
@@ -870,19 +910,7 @@ private fun FileRow(
                 .height(36.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .background(bg)
-                .then(
-                    if (canDrag) {
-                        Modifier.dragAndDropSource {
-                            detectDragGestures { _, _ ->
-                                startTransfer(
-                                    DragAndDropTransferData(
-                                        clipData = ClipData.newPlainText(DX_DRAG_LABEL, dragPaths.joinToString("\n"))
-                                    )
-                                )
-                            }
-                        }
-                    } else Modifier
-                )
+                .delayedMultiDragSource(enabled = canDrag, dragPathsState = dragPathsState)
                 .pointerInput(entry.path) {
                     awaitPointerEventScope {
                         while (true) {
@@ -1011,6 +1039,7 @@ private fun FileGridItem(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val canDrag = !isInsideZip && entry.category != FileCategory.PARENT && !entry.isVirtualZipEntry
+    val dragPathsState = rememberUpdatedState(dragPaths)
     var hovered by remember { mutableStateOf(false) }
     val bg = when {
         isSelected -> CommanderColors.BgRowSelected
@@ -1037,19 +1066,7 @@ private fun FileGridItem(
                     color = if (isSelected) CommanderColors.AccentCyan.copy(alpha = 0.75f) else Color.Transparent,
                     shape = RoundedCornerShape(10.dp)
                 )
-                .then(
-                    if (canDrag) {
-                        Modifier.dragAndDropSource {
-                            detectDragGestures { _, _ ->
-                                startTransfer(
-                                    DragAndDropTransferData(
-                                        clipData = ClipData.newPlainText(DX_DRAG_LABEL, dragPaths.joinToString("\n"))
-                                    )
-                                )
-                            }
-                        }
-                    } else Modifier
-                )
+                .delayedMultiDragSource(enabled = canDrag, dragPathsState = dragPathsState)
                 .pointerInput(entry.path) {
                     awaitPointerEventScope {
                         while (true) {

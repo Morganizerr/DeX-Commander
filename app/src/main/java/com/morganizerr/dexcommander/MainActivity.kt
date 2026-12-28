@@ -1,6 +1,8 @@
 package com.morganizerr.dexcommander
 
 import android.Manifest
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -65,6 +67,9 @@ import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PushPin
@@ -104,6 +109,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -151,6 +163,11 @@ private sealed class CommanderDialog {
     data class CreateZip(val defaultName: String) : CommanderDialog()
     data class ExtractZip(val zipName: String) : CommanderDialog()
     data object About : CommanderDialog()
+    data object Duplicates : CommanderDialog()
+    data object DiskUsage : CommanderDialog()
+    data object Compare : CommanderDialog()
+    data object EmptyTrashConfirm : CommanderDialog()
+    data class ImageViewer(val imagePaths: List<String>, val startIndex: Int) : CommanderDialog()
 }
 
 class MainActivity : ComponentActivity() {
@@ -264,6 +281,12 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
     val fileHashes by vm.fileHashes.collectAsState()
     val isComputingHash by vm.isComputingHash.collectAsState()
     val pendingExternalFile by vm.pendingExternalFile.collectAsState()
+    val lastUndo by vm.lastUndo.collectAsState()
+    val duplicateGroups by vm.duplicateGroups.collectAsState()
+    val isScanningDuplicates by vm.isScanningDuplicates.collectAsState()
+    val diskUsageItems by vm.diskUsageItems.collectAsState()
+    val isAnalyzingDisk by vm.isAnalyzingDisk.collectAsState()
+    val compareResult by vm.compareResult.collectAsState()
 
     var activeDialog by remember { mutableStateOf<CommanderDialog?>(null) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -765,6 +788,45 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                 )
                                 HorizontalDivider(color = CommanderColors.BorderSubtle)
                                 DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.menu_duplicates), color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    enabled = !activePaneState.isInsideZip,
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        vm.scanDuplicatesInActivePane()
+                                        activeDialog = CommanderDialog.Duplicates
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.menu_disk_usage), color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    enabled = !activePaneState.isInsideZip,
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        vm.analyzeDiskUsageInActivePane()
+                                        activeDialog = CommanderDialog.DiskUsage
+                                    }
+                                )
+                                if (dualPane) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.menu_compare_panels), color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                        enabled = !leftPane.isInsideZip && !rightPane.isInsideZip,
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            vm.compareDualPanels()
+                                            activeDialog = CommanderDialog.Compare
+                                        }
+                                    )
+                                }
+                                if (vm.isInsideTrash(activePaneState.currentPath)) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.menu_empty_trash), color = CommanderColors.AccentRed, fontSize = 13.sp) },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            activeDialog = CommanderDialog.EmptyTrashConfirm
+                                        }
+                                    )
+                                }
+                                HorizontalDivider(color = CommanderColors.BorderSubtle)
+                                DropdownMenuItem(
                                     text = { Text(stringResource(R.string.action_about), color = CommanderColors.AccentCyan, fontSize = 13.sp) },
                                     onClick = { moreMenuExpanded = false; activeDialog = CommanderDialog.About }
                                 )
@@ -944,7 +1006,15 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                 onEntryClick = { entry, idx ->
                                     vm.onEntryClicked(PaneSide.LEFT, entry, idx, ctrlHeld, shiftHeld)
                                 },
-                                onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(PaneSide.LEFT, entry) },
+                                onEntryDoubleClick = { entry ->
+                                    if (!entry.isDirectory && !entry.isVirtualZipEntry && Formatters.isImagePreviewable(entry.extension)) {
+                                        val imgs = leftPane.visibleEntries.filter { !it.isDirectory && !it.isVirtualZipEntry && Formatters.isImagePreviewable(it.extension) }.map { it.path }
+                                        val idx = imgs.indexOf(entry.path).coerceAtLeast(0)
+                                        activeDialog = CommanderDialog.ImageViewer(imgs, idx)
+                                    } else {
+                                        vm.onEntryDoubleClicked(leftPane.side, entry)
+                                    }
+                                },
                                 onToggleSelect = { entry, idx -> vm.toggleSelectEntry(PaneSide.LEFT, entry, idx) },
                                 onContextFocus = { entry, idx -> vm.focusForContextMenu(PaneSide.LEFT, entry, idx) },
                                 onDropPaths = { paths -> vm.movePathsToDirectory(paths, leftPane.currentPath) },
@@ -967,7 +1037,15 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                 onEntryClick = { entry, idx ->
                                     vm.onEntryClicked(PaneSide.RIGHT, entry, idx, ctrlHeld, shiftHeld)
                                 },
-                                onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(PaneSide.RIGHT, entry) },
+                                onEntryDoubleClick = { entry ->
+                                    if (!entry.isDirectory && !entry.isVirtualZipEntry && Formatters.isImagePreviewable(entry.extension)) {
+                                        val imgs = rightPane.visibleEntries.filter { !it.isDirectory && !it.isVirtualZipEntry && Formatters.isImagePreviewable(it.extension) }.map { it.path }
+                                        val idx = imgs.indexOf(entry.path).coerceAtLeast(0)
+                                        activeDialog = CommanderDialog.ImageViewer(imgs, idx)
+                                    } else {
+                                        vm.onEntryDoubleClicked(rightPane.side, entry)
+                                    }
+                                },
                                 onToggleSelect = { entry, idx -> vm.toggleSelectEntry(PaneSide.RIGHT, entry, idx) },
                                 onContextFocus = { entry, idx -> vm.focusForContextMenu(PaneSide.RIGHT, entry, idx) },
                                 onDropPaths = { paths -> vm.movePathsToDirectory(paths, rightPane.currentPath) },
@@ -990,7 +1068,15 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                             onEntryClick = { entry, idx ->
                                 vm.onEntryClicked(singlePane.side, entry, idx, ctrlHeld, shiftHeld)
                             },
-                            onEntryDoubleClick = { entry -> vm.onEntryDoubleClicked(singlePane.side, entry) },
+                            onEntryDoubleClick = { entry ->
+                                    if (!entry.isDirectory && !entry.isVirtualZipEntry && Formatters.isImagePreviewable(entry.extension)) {
+                                        val imgs = singlePane.visibleEntries.filter { !it.isDirectory && !it.isVirtualZipEntry && Formatters.isImagePreviewable(it.extension) }.map { it.path }
+                                        val idx = imgs.indexOf(entry.path).coerceAtLeast(0)
+                                        activeDialog = CommanderDialog.ImageViewer(imgs, idx)
+                                    } else {
+                                        vm.onEntryDoubleClicked(singlePane.side, entry)
+                                    }
+                                },
                             onToggleSelect = { entry, idx -> vm.toggleSelectEntry(singlePane.side, entry, idx) },
                             onContextFocus = { entry, idx -> vm.focusForContextMenu(singlePane.side, entry, idx) },
                             modifier = Modifier.weight(1f)
@@ -1140,6 +1226,38 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                         else if (statusBanner.isNotBlank() && statusBanner != "Ready") append(" · $statusBanner")
                         append(" · ${Formatters.formatSize(storageStats.freeBytes)} ${context.getString(R.string.status_free)}")
                     }
+                    if (vm.isInsideTrash(activePaneState.currentPath) && realCount > 0) {
+                        Text(
+                            text = stringResource(R.string.menu_empty_trash),
+                            color = CommanderColors.AccentRed,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(CommanderColors.AccentRed.copy(alpha = 0.12f))
+                                .clickable { activeDialog = CommanderDialog.EmptyTrashConfirm }
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                    lastUndo?.let { undo ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(CommanderColors.AccentAmber.copy(alpha = 0.18f))
+                                .clickable { vm.undoLastAction() }
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Icon(Icons.Default.Undo, contentDescription = null, tint = CommanderColors.AccentAmber, modifier = Modifier.size(12.dp))
+                            Text(
+                                text = stringResource(R.string.action_undo),
+                                color = CommanderColors.AccentAmber,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                     if (selCount > 0) {
                         Text(
                             text = stringResource(R.string.status_clear_selection),
@@ -1288,23 +1406,42 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
             )
         }
         is CommanderDialog.ExtractZip -> {
+            var password by remember { mutableStateOf("") }
+            val is7z = dlg.zipName.lowercase().endsWith(".7z")
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = CommanderColors.BgCard,
                 title = { Text("Extract ${dlg.zipName}", color = CommanderColors.TextPrimary, fontSize = 16.sp) },
                 text = {
-                    Text(
-                        "Choose extraction destination:",
-                        color = CommanderColors.TextSecondary,
-                        fontSize = 13.sp
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "Choose extraction destination:",
+                            color = CommanderColors.TextSecondary,
+                            fontSize = 13.sp
+                        )
+                        if (is7z) {
+                            OutlinedTextField(
+                                value = password,
+                                onValueChange = { password = it },
+                                singleLine = true,
+                                label = { Text("Password (optional for encrypted .7z)", color = CommanderColors.TextMuted, fontSize = 11.sp) },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = CommanderColors.TextPrimary,
+                                    unfocusedTextColor = CommanderColors.TextPrimary,
+                                    focusedBorderColor = CommanderColors.AccentCyan,
+                                    unfocusedBorderColor = CommanderColors.Border
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
                 },
                 confirmButton = {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (dualPane) {
                             Button(
                                 onClick = {
-                                    vm.extractSelectedTo(toOpposite = true)
+                                    vm.extractSelectedWithPassword(toOpposite = true, password = password)
                                     activeDialog = null
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentGreen)
@@ -1312,7 +1449,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                         }
                         OutlinedButton(
                             onClick = {
-                                vm.extractSelectedTo(toOpposite = false)
+                                vm.extractSelectedWithPassword(toOpposite = false, password = password)
                                 activeDialog = null
                             }
                         ) { Text("Here", color = CommanderColors.AccentCyan) }
@@ -1320,13 +1457,78 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 },
                 dismissButton = {
                     TextButton(onClick = { activeDialog = null }) {
-                        Text("Cancel", color = CommanderColors.TextSecondary)
+                        Text(stringResource(R.string.action_cancel), color = CommanderColors.TextSecondary)
                     }
                 }
             )
         }
         is CommanderDialog.About -> {
             AboutDialog(onDismiss = { activeDialog = null })
+        }
+        is CommanderDialog.Duplicates -> {
+            DuplicatesDialog(
+                groups = duplicateGroups,
+                isScanning = isScanningDuplicates,
+                onTrashExtras = {
+                    vm.trashExtraDuplicates()
+                    activeDialog = null
+                },
+                onDismiss = { activeDialog = null }
+            )
+        }
+        is CommanderDialog.DiskUsage -> {
+            DiskUsageDialog(
+                items = diskUsageItems,
+                isAnalyzing = isAnalyzingDisk,
+                onOpenFolder = { path ->
+                    vm.navigateTo(activeSide, path)
+                    activeDialog = null
+                },
+                onDismiss = { activeDialog = null }
+            )
+        }
+        is CommanderDialog.Compare -> {
+            ComparePanelsDialog(
+                result = compareResult,
+                leftLabel = leftLabel,
+                rightLabel = rightLabel,
+                onDismiss = { activeDialog = null }
+            )
+        }
+        is CommanderDialog.EmptyTrashConfirm -> {
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                containerColor = CommanderColors.BgCard,
+                title = { Text(stringResource(R.string.menu_empty_trash), color = CommanderColors.TextPrimary) },
+                text = {
+                    Text(
+                        "Permanently delete all items inside Trash? This cannot be undone.",
+                        color = CommanderColors.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            vm.emptyTrash()
+                            activeDialog = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentRed)
+                    ) { Text("Delete All", color = Color.White) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { activeDialog = null }) {
+                        Text(stringResource(R.string.action_cancel), color = CommanderColors.TextSecondary)
+                    }
+                }
+            )
+        }
+        is CommanderDialog.ImageViewer -> {
+            ImageViewerDialog(
+                imagePaths = dlg.imagePaths,
+                startIndex = dlg.startIndex,
+                onDismiss = { activeDialog = null }
+            )
         }
         null -> Unit
     }
@@ -1840,6 +2042,350 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                 colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentCyan)
             ) {
                 Text(stringResource(R.string.action_close), color = Color.White)
+            }
+        }
+    )
+}
+
+@Composable
+private fun DuplicatesDialog(
+    groups: List<com.morganizerr.dexcommander.core.DuplicateGroup>,
+    isScanning: Boolean,
+    onTrashExtras: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val wasted = groups.sumOf { it.sizeBytes * (it.files.size - 1) }
+    val extraCount = groups.sumOf { it.files.size - 1 }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CommanderColors.BgCard,
+        title = {
+            Text(
+                stringResource(R.string.menu_duplicates),
+                color = CommanderColors.TextPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            when {
+                isScanning -> Text("Scanning files by size & MD5...", color = CommanderColors.TextSecondary, fontSize = 12.sp)
+                groups.isEmpty() -> Text("No duplicate files found in this folder.", color = CommanderColors.TextSecondary, fontSize = 13.sp)
+                else -> Column(
+                    modifier = Modifier.fillMaxWidth().height(280.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "${groups.size} group(s) · $extraCount extra file(s) · ${Formatters.formatSize(wasted)} wasted",
+                        color = CommanderColors.AccentAmber,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    groups.forEach { g ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(CommanderColors.BgInput)
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                "${Formatters.formatSize(g.sizeBytes)} × ${g.files.size}",
+                                color = CommanderColors.AccentCyan,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            g.files.forEachIndexed { idx, file ->
+                                Text(
+                                    text = (if (idx == 0) "Keep: " else "Dup:  ") + file.name,
+                                    color = if (idx == 0) CommanderColors.AccentGreen else CommanderColors.TextSecondary,
+                                    fontSize = 10.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (!isScanning && extraCount > 0) {
+                Button(
+                    onClick = onTrashExtras,
+                    colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentRed)
+                ) { Text("Trash $extraCount Extras", color = Color.White) }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_close), color = CommanderColors.TextSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun DiskUsageDialog(
+    items: List<com.morganizerr.dexcommander.core.DiskUsageItem>,
+    isAnalyzing: Boolean,
+    onOpenFolder: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val total = items.sumOf { it.sizeBytes }.coerceAtLeast(1L)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CommanderColors.BgCard,
+        title = {
+            Text(
+                stringResource(R.string.menu_disk_usage),
+                color = CommanderColors.TextPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            when {
+                isAnalyzing -> Text("Calculating folder sizes...", color = CommanderColors.TextSecondary, fontSize = 12.sp)
+                items.isEmpty() -> Text("This folder is empty.", color = CommanderColors.TextSecondary, fontSize = 13.sp)
+                else -> Column(
+                    modifier = Modifier.fillMaxWidth().height(300.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "Total: ${Formatters.formatSize(items.sumOf { it.sizeBytes })}",
+                        color = CommanderColors.TextMuted,
+                        fontSize = 11.sp
+                    )
+                    items.take(40).forEach { item ->
+                        val frac = (item.sizeBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(CommanderColors.BgInput)
+                                .clickable(enabled = item.isDirectory) { onOpenFolder(item.path) }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    text = item.name,
+                                    color = if (item.isDirectory) CommanderColors.AccentCyan else CommanderColors.TextPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${Formatters.formatSize(item.sizeBytes)} (${(frac * 100).toInt()}%)",
+                                    color = CommanderColors.TextSecondary,
+                                    fontSize = 10.5.sp
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { frac },
+                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                                color = if (item.isDirectory) CommanderColors.AccentCyan else CommanderColors.AccentAmber,
+                                trackColor = CommanderColors.Border,
+                                gapSize = 0.dp,
+                                drawStopIndicator = {}
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentCyan)
+            ) { Text(stringResource(R.string.action_close), color = Color.White) }
+        }
+    )
+}
+
+@Composable
+private fun ComparePanelsDialog(
+    result: com.morganizerr.dexcommander.core.CompareResult?,
+    leftLabel: String,
+    rightLabel: String,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CommanderColors.BgCard,
+        title = {
+            Text(
+                "$leftLabel ↔ $rightLabel",
+                color = CommanderColors.TextPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            if (result == null) {
+                Text("Comparing...", color = CommanderColors.TextSecondary, fontSize = 12.sp)
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth().height(280.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "Identical: ${result.identicalCount} · Only in $leftLabel: ${result.onlyInLeft.size} · Only in $rightLabel: ${result.onlyInRight.size} · Different size: ${result.differentSize.size}",
+                        color = CommanderColors.TextMuted,
+                        fontSize = 11.sp
+                    )
+                    if (result.onlyInLeft.isNotEmpty()) {
+                        Text("Only in $leftLabel", color = CommanderColors.AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        result.onlyInLeft.take(20).forEach {
+                            Text("• $it", color = CommanderColors.TextPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (result.onlyInRight.isNotEmpty()) {
+                        Text("Only in $rightLabel", color = CommanderColors.AccentPurple, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        result.onlyInRight.take(20).forEach {
+                            Text("• $it", color = CommanderColors.TextPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (result.differentSize.isNotEmpty()) {
+                        Text("Different Size", color = CommanderColors.AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        result.differentSize.take(20).forEach { (name, lSize, rSize) ->
+                            Text(
+                                "• $name (${Formatters.formatSize(lSize)} vs ${Formatters.formatSize(rSize)})",
+                                color = CommanderColors.TextPrimary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentCyan)
+            ) { Text(stringResource(R.string.action_close), color = Color.White) }
+        }
+    )
+}
+
+@Composable
+private fun ImageViewerDialog(
+    imagePaths: List<String>,
+    startIndex: Int,
+    onDismiss: () -> Unit
+) {
+    var currentIndex by remember { mutableStateOf(startIndex.coerceIn(0, (imagePaths.size - 1).coerceAtLeast(0))) }
+    var scale by remember { mutableStateOf(1f) }
+    var offsetX by remember { mutableStateOf(0f) }
+    var offsetY by remember { mutableStateOf(0f) }
+
+    val path = imagePaths.getOrNull(currentIndex) ?: return
+    val bitmap by produceState<Bitmap?>(initialValue = null, path) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF121214),
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = File(path).name,
+                    color = Color.White,
+                    fontSize = 13.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "${currentIndex + 1} / ${imagePaths.size}",
+                    color = Color(0xFF9E9EA6),
+                    fontSize = 11.sp
+                )
+            }
+        },
+        text = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(340.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.Black)
+                    .pointerInput(path) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val newScale = (scale * zoom).coerceIn(1f, 4f)
+                            scale = newScale
+                            if (newScale > 1f) {
+                                offsetX += pan.x
+                                offsetY += pan.y
+                            } else {
+                                offsetX = 0f
+                                offsetY = 0f
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                val bmp = bitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = File(path).name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationX = offsetX,
+                                translationY = offsetY
+                            )
+                    )
+                } else {
+                    Text("Loading image...", color = Color(0xFF9E9EA6), fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                IconButton(onClick = { scale = (scale - 0.5f).coerceAtLeast(1f); if (scale == 1f) { offsetX = 0f; offsetY = 0f } }) {
+                    Icon(Icons.Default.ZoomOut, contentDescription = "Zoom out", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+                IconButton(onClick = { scale = (scale + 0.5f).coerceAtMost(4f) }) {
+                    Icon(Icons.Default.ZoomIn, contentDescription = "Zoom in", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                    enabled = currentIndex > 0,
+                    onClick = { currentIndex--; scale = 1f; offsetX = 0f; offsetY = 0f }
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous", tint = if (currentIndex > 0) Color.White else Color.Gray, modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                    enabled = currentIndex < imagePaths.lastIndex,
+                    onClick = { currentIndex++; scale = 1f; offsetX = 0f; offsetY = 0f }
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Next", tint = if (currentIndex < imagePaths.lastIndex) Color.White else Color.Gray, modifier = Modifier.size(18.dp))
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.action_close), color = CommanderColors.AccentCyan)
+                }
             }
         }
     )

@@ -36,4 +36,9 @@
     <string name="menu_refresh">Refresh</string>
     <string name="status_clear_selection">Clear selection</string>
     <string name="status_free">free</string>
+    <string name="menu_duplicates">Find Duplicates</string>
+    <string name="menu_disk_usage">Disk Usage Analyzer</string>
+    <string name="menu_compare_panels">Compare Panels</string>
+    <string name="menu_empty_trash">Empty Trash</string>
+    <string name="action_undo">Undo</string>
 </resources>
