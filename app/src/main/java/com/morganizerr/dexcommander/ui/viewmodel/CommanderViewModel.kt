@@ -16,6 +16,7 @@ import com.morganizerr.dexcommander.core.FileOperations
 import com.morganizerr.dexcommander.core.Formatters
 import com.morganizerr.dexcommander.model.ClipboardMode
 import com.morganizerr.dexcommander.model.ClipboardState
+import com.morganizerr.dexcommander.model.ExplorerTabItem
 import com.morganizerr.dexcommander.model.FileCategory
 import com.morganizerr.dexcommander.model.FileEntry
 import com.morganizerr.dexcommander.model.OperationStatus
@@ -78,6 +79,57 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _appTheme = MutableStateFlow(prefs.appTheme)
     val appTheme: StateFlow<AppTheme> = _appTheme.asStateFlow()
+
+    private var tabCounter = 2
+    private val _tabs = MutableStateFlow(
+        listOf(
+            ExplorerTabItem("tab-1", _leftPane.value.currentPath, tabTitleFor(_leftPane.value.currentPath)),
+            ExplorerTabItem("tab-2", _rightPane.value.currentPath, tabTitleFor(_rightPane.value.currentPath))
+        )
+    )
+    val tabs: StateFlow<List<ExplorerTabItem>> = _tabs.asStateFlow()
+
+    private val _activeTabId = MutableStateFlow("tab-1")
+    val activeTabId: StateFlow<String> = _activeTabId.asStateFlow()
+
+    private fun tabTitleFor(path: String): String {
+        return if (path == rootPath) "Internal" else File(path).name.ifBlank { "Internal" }
+    }
+
+    private fun syncActiveTab(path: String) {
+        val currentId = _activeTabId.value
+        val title = tabTitleFor(path)
+        _tabs.value = _tabs.value.map { tab ->
+            if (tab.id == currentId) tab.copy(path = path, title = title) else tab
+        }
+    }
+
+    fun selectTab(tabId: String) {
+        val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return
+        _activeTabId.value = tabId
+        navigateTo(_activeSide.value, tab.path)
+    }
+
+    fun addTab() {
+        tabCounter++
+        val targetPath = getActivePane().currentPath
+        val newTab = ExplorerTabItem("tab-$tabCounter", targetPath, tabTitleFor(targetPath))
+        _tabs.value = _tabs.value + newTab
+        _activeTabId.value = newTab.id
+    }
+
+    fun closeTab(tabId: String) {
+        val current = _tabs.value
+        if (current.size <= 1) return
+        val idx = current.indexOfFirst { it.id == tabId }
+        val updated = current.filterNot { it.id == tabId }
+        _tabs.value = updated
+        if (_activeTabId.value == tabId) {
+            val fallback = updated.getOrNull((idx - 1).coerceAtLeast(0)) ?: updated.first()
+            _activeTabId.value = fallback.id
+            navigateTo(_activeSide.value, fallback.path)
+        }
+    }
 
     private val _clipboard = MutableStateFlow<ClipboardState?>(null)
     val clipboard: StateFlow<ClipboardState?> = _clipboard.asStateFlow()
@@ -317,6 +369,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             historyForward = emptyList()
         )
         _preview.value = PreviewState()
+        syncActiveTab(path)
         if (side == PaneSide.LEFT) prefs.leftPath = path else prefs.rightPath = path
         reloadPane(side)
     }

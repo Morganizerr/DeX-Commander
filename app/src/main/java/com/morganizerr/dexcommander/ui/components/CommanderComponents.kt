@@ -120,8 +120,10 @@ fun CommandBarButton(
     trailingIcon: ImageVector? = null,
     onClick: () -> Unit
 ) {
+    var hovered by remember { mutableStateOf(false) }
     val bg = when {
         active -> CommanderColors.BgRowSelected
+        hovered && enabled -> CommanderColors.BgRowHover
         else -> Color.Transparent
     }
     val contentAlpha = if (enabled) 1f else 0.35f
@@ -131,6 +133,17 @@ fun CommandBarButton(
             .height(34.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(bg)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        when (ev.type) {
+                            PointerEventType.Enter -> hovered = true
+                            PointerEventType.Exit -> hovered = false
+                        }
+                    }
+                }
+            }
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = if (label == null) 9.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -234,12 +247,29 @@ private fun SidebarItemRow(
     compact: Boolean,
     onClick: () -> Unit
 ) {
+    var hovered by remember { mutableStateOf(false) }
+    val rowBg = when {
+        selected -> CommanderColors.BgRowSelected
+        hovered -> CommanderColors.BgRowHover
+        else -> Color.Transparent
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(36.dp)
             .clip(RoundedCornerShape(6.dp))
-            .background(if (selected) CommanderColors.BgRowSelected else Color.Transparent)
+            .background(rowBg)
+            .pointerInput(label) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        when (ev.type) {
+                            PointerEventType.Enter -> hovered = true
+                            PointerEventType.Exit -> hovered = false
+                        }
+                    }
+                }
+            }
             .clickable(onClick = onClick)
             .padding(end = if (compact) 0.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -653,9 +683,11 @@ private fun FileRow(
     onContextFocus: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    var hovered by remember { mutableStateOf(false) }
 
     val bg = when {
         isSelected -> CommanderColors.BgRowSelected
+        hovered -> CommanderColors.BgRowHover
         isCursor -> CommanderColors.BgRowCursor
         else -> Color.Transparent
     }
@@ -681,9 +713,13 @@ private fun FileRow(
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent()
-                            if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                                onContextFocus()
-                                menuExpanded = true
+                            when {
+                                event.type == PointerEventType.Enter -> hovered = true
+                                event.type == PointerEventType.Exit -> hovered = false
+                                event.type == PointerEventType.Press && event.buttons.isSecondaryPressed -> {
+                                    onContextFocus()
+                                    menuExpanded = true
+                                }
                             }
                         }
                     }
@@ -795,8 +831,10 @@ private fun FileGridItem(
     onContextFocus: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    var hovered by remember { mutableStateOf(false) }
     val bg = when {
         isSelected -> CommanderColors.BgRowSelected
+        hovered -> CommanderColors.BgRowHover
         isCursor -> CommanderColors.BgRowCursor
         else -> CommanderColors.BgCard.copy(alpha = 0.45f)
     }
@@ -860,6 +898,20 @@ private fun FileGridItem(
                         contentDescription = null,
                         tint = tint,
                         modifier = Modifier.size(34.dp)
+                    )
+                }
+                if (!entry.isDirectory && entry.extension.isNotBlank() && entry.category != FileCategory.PARENT) {
+                    Text(
+                        text = entry.extension.uppercase().take(4),
+                        color = Color.White,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(4.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(tint.copy(alpha = 0.88f))
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
                     )
                 }
             }

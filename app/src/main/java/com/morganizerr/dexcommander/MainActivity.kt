@@ -13,7 +13,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -170,6 +179,8 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
     val showHidden by vm.showHidden.collectAsState()
     val viewMode by vm.viewMode.collectAsState()
     val currentTheme by vm.appTheme.collectAsState()
+    val tabs by vm.tabs.collectAsState()
+    val activeTabId by vm.activeTabId.collectAsState()
     val clipboard by vm.clipboard.collectAsState()
     val preview by vm.preview.collectAsState()
     val operation by vm.operation.collectAsState()
@@ -183,6 +194,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
     var themeMenuExpanded by remember { mutableStateOf(false) }
     var ctrlHeld by remember { mutableStateOf(false) }
     var shiftHeld by remember { mutableStateOf(false) }
+    var previewWidthDp by remember { mutableStateOf(268f) }
 
     val legacyPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -320,27 +332,33 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 )
             }
 
-            ExplorerTab(
-                title = leftLabel,
-                selected = activeSide == PaneSide.LEFT,
-                onClick = { vm.setActivePane(PaneSide.LEFT) }
-            )
-            ExplorerTab(
-                title = rightLabel,
-                selected = activeSide == PaneSide.RIGHT,
-                onClick = { vm.setActivePane(PaneSide.RIGHT) }
-            )
-
-            IconButton(
-                onClick = { vm.toggleDualPane() },
-                modifier = Modifier.padding(bottom = 2.dp).size(30.dp)
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
-                    Icons.Default.Add,
-                    contentDescription = "Dual Pane",
-                    tint = CommanderColors.TextSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
+                tabs.forEach { tab ->
+                    ExplorerTab(
+                        title = tab.title,
+                        selected = tab.id == activeTabId,
+                        closable = tabs.size > 1,
+                        onClick = { vm.selectTab(tab.id) },
+                        onClose = { vm.closeTab(tab.id) }
+                    )
+                }
+                IconButton(
+                    onClick = { vm.addTab() },
+                    modifier = Modifier.padding(bottom = 2.dp).size(30.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = "New Tab",
+                        tint = CommanderColors.TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
 
@@ -772,13 +790,17 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 .fillMaxWidth()
         ) {
             val compactSidebar = dualPane && showPreview
+            val sidebarWidth by animateDpAsState(
+                targetValue = if (compactSidebar) 50.dp else 164.dp,
+                label = "sidebarWidth"
+            )
             SidebarNavigationPane(
                 bookmarks = bookmarks,
                 currentPath = activePaneState.currentPath,
                 isInsideZip = activePaneState.isInsideZip,
                 compact = compactSidebar,
                 onNavigate = { vm.navigateTo(activeSide, it) },
-                modifier = Modifier.width(if (compactSidebar) 50.dp else 164.dp)
+                modifier = Modifier.width(sidebarWidth)
             )
             Box(
                 modifier = Modifier
@@ -861,27 +883,55 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 )
             }
 
-            if (showPreview) {
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .fillMaxHeight()
-                        .background(CommanderColors.BorderSubtle)
-                )
-                val folderEntries = activePaneState.entries.filter { it.category != FileCategory.PARENT }
-                PreviewInspectorPanel(
-                    preview = preview,
-                    folderName = activeFolderName,
-                    folderItemCount = folderEntries.size,
-                    folderTotalBytes = folderEntries.filterNot { it.isDirectory }.sumOf { it.sizeBytes },
-                    onOpenExternal = { vm.smartOpen(it) },
-                    onEnterZip = { vm.enterZip(activeSide, it.path, "") },
-                    onExtractOpposite = {
-                        vm.extractSelectedTo(toOpposite = dualPane)
-                    },
-                    onCopyPath = { vm.copyPathToClipboard(it.path) },
-                    modifier = Modifier.width(if (dualPane) 248.dp else 276.dp)
-                )
+            val density = LocalDensity.current
+            AnimatedVisibility(
+                visible = showPreview,
+                enter = fadeIn() + expandHorizontally(),
+                exit = fadeOut() + shrinkHorizontally()
+            ) {
+                var isDraggingDivider by remember { mutableStateOf(false) }
+                Row(modifier = Modifier.fillMaxHeight()) {
+                    // Resizable drag divider
+                    Box(
+                        modifier = Modifier
+                            .width(5.dp)
+                            .fillMaxHeight()
+                            .background(if (isDraggingDivider) CommanderColors.AccentCyan.copy(alpha = 0.55f) else Color.Transparent)
+                            .pointerInput(Unit) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { isDraggingDivider = true },
+                                    onDragEnd = { isDraggingDivider = false },
+                                    onDragCancel = { isDraggingDivider = false },
+                                    onHorizontalDrag = { _, dragAmount ->
+                                        val deltaDp = with(density) { dragAmount.toDp().value }
+                                        previewWidthDp = (previewWidthDp - deltaDp).coerceIn(210f, 440f)
+                                    }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .background(if (isDraggingDivider) CommanderColors.AccentCyan else CommanderColors.BorderSubtle)
+                        )
+                    }
+                    val folderEntries = activePaneState.entries.filter { it.category != FileCategory.PARENT }
+                    PreviewInspectorPanel(
+                        preview = preview,
+                        folderName = activeFolderName,
+                        folderItemCount = folderEntries.size,
+                        folderTotalBytes = folderEntries.filterNot { it.isDirectory }.sumOf { it.sizeBytes },
+                        onOpenExternal = { vm.smartOpen(it) },
+                        onEnterZip = { vm.enterZip(activeSide, it.path, "") },
+                        onExtractOpposite = {
+                            vm.extractSelectedTo(toOpposite = dualPane)
+                        },
+                        onCopyPath = { vm.copyPathToClipboard(it.path) },
+                        modifier = Modifier.width(previewWidthDp.dp)
+                    )
+                }
             }
         }
 
@@ -1080,24 +1130,26 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
 private fun ExplorerTab(
     title: String,
     selected: Boolean,
-    onClick: () -> Unit
+    closable: Boolean,
+    onClick: () -> Unit,
+    onClose: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .height(34.dp)
-            .width(168.dp)
+            .width(160.dp)
             .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
             .background(if (selected) CommanderColors.BgTabActive else CommanderColors.BgTabInactive)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(start = 10.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Icon(
             Icons.Default.Folder,
             contentDescription = null,
             tint = CommanderColors.AccentCyan,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(15.dp)
         )
         Text(
             text = title,
@@ -1108,6 +1160,17 @@ private fun ExplorerTab(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
+        if (closable) {
+            Icon(
+                Icons.Default.Close,
+                contentDescription = "Close tab",
+                tint = CommanderColors.TextMuted,
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .clickable(onClick = onClose)
+            )
+        }
     }
 }
 

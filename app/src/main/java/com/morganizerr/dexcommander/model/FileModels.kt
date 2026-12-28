@@ -6,6 +6,12 @@ enum class PaneSide { LEFT, RIGHT }
 
 enum class ViewMode { DETAILS, GRID }
 
+data class ExplorerTabItem(
+    val id: String,
+    val path: String,
+    val title: String
+)
+
 enum class SortField(val label: String) {
     NAME("Name"),
     DATE("Date modified"),
