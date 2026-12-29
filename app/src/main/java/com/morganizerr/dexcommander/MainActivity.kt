@@ -95,6 +95,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -143,6 +146,20 @@ import com.morganizerr.dexcommander.core.ElevatedAccess
 import com.morganizerr.dexcommander.core.ElevatedMode
 import com.morganizerr.dexcommander.core.ElevatedStatus
 import com.morganizerr.dexcommander.core.Formatters
+import android.media.MediaPlayer
+import android.widget.MediaController
+import android.widget.VideoView
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.Slider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.viewinterop.AndroidView
+import com.morganizerr.dexcommander.core.AppManager
+import com.morganizerr.dexcommander.core.InstalledAppItem
+import com.morganizerr.dexcommander.core.UpdateInfo
+import kotlinx.coroutines.delay
 import rikka.shizuku.Shizuku
 import com.morganizerr.dexcommander.core.PowerFeatures
 import com.morganizerr.dexcommander.model.ClipboardMode
@@ -164,6 +181,8 @@ import java.io.File
 
 private sealed class CommanderDialog {
     data object ElevatedAccess : CommanderDialog()
+    data object AppManager : CommanderDialog()
+    data class MediaPlayer(val mediaPaths: List<String>, val startIndex: Int, val isVideo: Boolean) : CommanderDialog()
     data object NewFolder : CommanderDialog()
     data object NewFile : CommanderDialog()
     data class Rename(val initialName: String) : CommanderDialog()
@@ -295,6 +314,15 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
     val leftPane by vm.leftPane.collectAsState()
     val elevatedMode by vm.elevatedMode.collectAsState()
     val elevatedStatus by vm.elevatedStatus.collectAsState()
+    val availableUpdate by vm.availableUpdate.collectAsState()
+    val isCheckingUpdate by vm.isCheckingUpdate.collectAsState()
+    val isDownloadingUpdate by vm.isDownloadingUpdate.collectAsState()
+    val updateDownloadProgress by vm.updateDownloadProgress.collectAsState()
+    val downloadedUpdateApk by vm.downloadedUpdateApk.collectAsState()
+    val updateError by vm.updateError.collectAsState()
+    val installedApps by vm.installedApps.collectAsState()
+    val isLoadingApps by vm.isLoadingApps.collectAsState()
+    val includeSystemApps by vm.includeSystemApps.collectAsState()
     val rightPane by vm.rightPane.collectAsState()
     val activeSide by vm.activeSide.collectAsState()
     val dualPane by vm.dualPane.collectAsState()
@@ -369,6 +397,7 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                 ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         }
         vm.setStoragePermission(granted)
+        vm.checkForUpdates(silent = true)
         if (!granted) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 runCatching {
@@ -880,11 +909,33 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                 }
                                 HorizontalDivider(color = CommanderColors.BorderSubtle)
                                 DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.menu_app_manager), color = CommanderColors.TextPrimary, fontSize = 13.sp) },
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        vm.loadInstalledApps()
+                                        activeDialog = CommanderDialog.AppManager
+                                    }
+                                )
+                                DropdownMenuItem(
                                     text = { Text(stringResource(R.string.menu_elevated_access), color = CommanderColors.AccentAmber, fontSize = 13.sp) },
                                     onClick = {
                                         moreMenuExpanded = false
                                         vm.refreshElevatedStatus()
                                         activeDialog = CommanderDialog.ElevatedAccess
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (isCheckingUpdate) "Checking updates..." else stringResource(R.string.menu_check_updates),
+                                            color = CommanderColors.AccentGreen,
+                                            fontSize = 13.sp
+                                        )
+                                    },
+                                    enabled = !isCheckingUpdate,
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        vm.checkForUpdates(silent = false)
                                     }
                                 )
                                 DropdownMenuItem(
@@ -1070,12 +1121,23 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                     vm.onEntryClicked(PaneSide.LEFT, entry, idx, ctrlHeld, shiftHeld)
                                 },
                                 onEntryDoubleClick = { entry ->
-                                    if (!entry.isDirectory && !entry.isVirtualZipEntry && Formatters.isImagePreviewable(entry.extension)) {
-                                        val imgs = leftPane.visibleEntries.filter { !it.isDirectory && !it.isVirtualZipEntry && Formatters.isImagePreviewable(it.extension) }.map { it.path }
-                                        val idx = imgs.indexOf(entry.path).coerceAtLeast(0)
-                                        activeDialog = CommanderDialog.ImageViewer(imgs, idx)
-                                    } else {
-                                        vm.onEntryDoubleClicked(leftPane.side, entry)
+                                    when {
+                                        !entry.isDirectory && !entry.isVirtualZipEntry && Formatters.isImagePreviewable(entry.extension) -> {
+                                            val imgs = leftPane.visibleEntries.filter { !it.isDirectory && !it.isVirtualZipEntry && Formatters.isImagePreviewable(it.extension) }.map { it.path }
+                                            val idx = imgs.indexOf(entry.path).coerceAtLeast(0)
+                                            activeDialog = CommanderDialog.ImageViewer(imgs, idx)
+                                        }
+                                        !entry.isDirectory && !entry.isVirtualZipEntry && entry.category == FileCategory.AUDIO -> {
+                                            val tracks = leftPane.visibleEntries.filter { !it.isDirectory && !it.isVirtualZipEntry && it.category == FileCategory.AUDIO }.map { it.path }
+                                            val idx = tracks.indexOf(entry.path).coerceAtLeast(0)
+                                            activeDialog = CommanderDialog.MediaPlayer(tracks, idx, isVideo = false)
+                                        }
+                                        !entry.isDirectory && !entry.isVirtualZipEntry && entry.category == FileCategory.VIDEO -> {
+                                            val vids = leftPane.visibleEntries.filter { !it.isDirectory && !it.isVirtualZipEntry && it.category == FileCategory.VIDEO }.map { it.path }
+                                            val idx = vids.indexOf(entry.path).coerceAtLeast(0)
+                                            activeDialog = CommanderDialog.MediaPlayer(vids, idx, isVideo = true)
+                                        }
+                                        else -> vm.onEntryDoubleClicked(leftPane.side, entry)
                                     }
                                 },
                                 onToggleSelect = { entry, idx -> vm.toggleSelectEntry(PaneSide.LEFT, entry, idx) },
@@ -1101,12 +1163,23 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                     vm.onEntryClicked(PaneSide.RIGHT, entry, idx, ctrlHeld, shiftHeld)
                                 },
                                 onEntryDoubleClick = { entry ->
-                                    if (!entry.isDirectory && !entry.isVirtualZipEntry && Formatters.isImagePreviewable(entry.extension)) {
-                                        val imgs = rightPane.visibleEntries.filter { !it.isDirectory && !it.isVirtualZipEntry && Formatters.isImagePreviewable(it.extension) }.map { it.path }
-                                        val idx = imgs.indexOf(entry.path).coerceAtLeast(0)
-                                        activeDialog = CommanderDialog.ImageViewer(imgs, idx)
-                                    } else {
-                                        vm.onEntryDoubleClicked(rightPane.side, entry)
+                                    when {
+                                        !entry.isDirectory && !entry.isVirtualZipEntry && Formatters.isImagePreviewable(entry.extension) -> {
+                                            val imgs = rightPane.visibleEntries.filter { !it.isDirectory && !it.isVirtualZipEntry && Formatters.isImagePreviewable(it.extension) }.map { it.path }
+                                            val idx = imgs.indexOf(entry.path).coerceAtLeast(0)
+                                            activeDialog = CommanderDialog.ImageViewer(imgs, idx)
+                                        }
+                                        !entry.isDirectory && !entry.isVirtualZipEntry && entry.category == FileCategory.AUDIO -> {
+                                            val tracks = rightPane.visibleEntries.filter { !it.isDirectory && !it.isVirtualZipEntry && it.category == FileCategory.AUDIO }.map { it.path }
+                                            val idx = tracks.indexOf(entry.path).coerceAtLeast(0)
+                                            activeDialog = CommanderDialog.MediaPlayer(tracks, idx, isVideo = false)
+                                        }
+                                        !entry.isDirectory && !entry.isVirtualZipEntry && entry.category == FileCategory.VIDEO -> {
+                                            val vids = rightPane.visibleEntries.filter { !it.isDirectory && !it.isVirtualZipEntry && it.category == FileCategory.VIDEO }.map { it.path }
+                                            val idx = vids.indexOf(entry.path).coerceAtLeast(0)
+                                            activeDialog = CommanderDialog.MediaPlayer(vids, idx, isVideo = true)
+                                        }
+                                        else -> vm.onEntryDoubleClicked(rightPane.side, entry)
                                     }
                                 },
                                 onToggleSelect = { entry, idx -> vm.toggleSelectEntry(PaneSide.RIGHT, entry, idx) },
@@ -1132,12 +1205,23 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                 vm.onEntryClicked(singlePane.side, entry, idx, ctrlHeld, shiftHeld)
                             },
                             onEntryDoubleClick = { entry ->
-                                    if (!entry.isDirectory && !entry.isVirtualZipEntry && Formatters.isImagePreviewable(entry.extension)) {
-                                        val imgs = singlePane.visibleEntries.filter { !it.isDirectory && !it.isVirtualZipEntry && Formatters.isImagePreviewable(it.extension) }.map { it.path }
-                                        val idx = imgs.indexOf(entry.path).coerceAtLeast(0)
-                                        activeDialog = CommanderDialog.ImageViewer(imgs, idx)
-                                    } else {
-                                        vm.onEntryDoubleClicked(singlePane.side, entry)
+                                    when {
+                                        !entry.isDirectory && !entry.isVirtualZipEntry && Formatters.isImagePreviewable(entry.extension) -> {
+                                            val imgs = singlePane.visibleEntries.filter { !it.isDirectory && !it.isVirtualZipEntry && Formatters.isImagePreviewable(it.extension) }.map { it.path }
+                                            val idx = imgs.indexOf(entry.path).coerceAtLeast(0)
+                                            activeDialog = CommanderDialog.ImageViewer(imgs, idx)
+                                        }
+                                        !entry.isDirectory && !entry.isVirtualZipEntry && entry.category == FileCategory.AUDIO -> {
+                                            val tracks = singlePane.visibleEntries.filter { !it.isDirectory && !it.isVirtualZipEntry && it.category == FileCategory.AUDIO }.map { it.path }
+                                            val idx = tracks.indexOf(entry.path).coerceAtLeast(0)
+                                            activeDialog = CommanderDialog.MediaPlayer(tracks, idx, isVideo = false)
+                                        }
+                                        !entry.isDirectory && !entry.isVirtualZipEntry && entry.category == FileCategory.VIDEO -> {
+                                            val vids = singlePane.visibleEntries.filter { !it.isDirectory && !it.isVirtualZipEntry && it.category == FileCategory.VIDEO }.map { it.path }
+                                            val idx = vids.indexOf(entry.path).coerceAtLeast(0)
+                                            activeDialog = CommanderDialog.MediaPlayer(vids, idx, isVideo = true)
+                                        }
+                                        else -> vm.onEntryDoubleClicked(singlePane.side, entry)
                                     }
                                 },
                             onToggleSelect = { entry, idx -> vm.toggleSelectEntry(singlePane.side, entry, idx) },
@@ -1354,6 +1438,20 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
         }
     }
 
+    val upd = availableUpdate
+    if (upd != null && activeDialog == null) {
+        UpdateDialog(
+            info = upd,
+            isDownloading = isDownloadingUpdate,
+            progress = updateDownloadProgress,
+            hasDownloadedApk = downloadedUpdateApk != null,
+            errorMessage = updateError,
+            onDownloadAndInstall = { vm.downloadAndInstallUpdate() },
+            onInstallNow = { vm.installDownloadedUpdate() },
+            onDismiss = { vm.dismissUpdate() }
+        )
+    }
+
     when (val dlg = activeDialog) {
         is CommanderDialog.NewFolder -> {
             InputDialog(
@@ -1523,6 +1621,26 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                         Text(stringResource(R.string.action_cancel), color = CommanderColors.TextSecondary)
                     }
                 }
+            )
+        }
+        is CommanderDialog.AppManager -> {
+            AppManagerDialog(
+                apps = installedApps,
+                isLoading = isLoadingApps,
+                includeSystem = includeSystemApps,
+                onToggleSystem = { vm.loadInstalledApps(it) },
+                onBackup = { vm.backupAppApk(it) },
+                onInfo = { AppManager.openAppInfo(context, it.packageName) },
+                onUninstall = { AppManager.uninstallApp(context, it.packageName) },
+                onDismiss = { activeDialog = null }
+            )
+        }
+        is CommanderDialog.MediaPlayer -> {
+            MediaPlayerDialog(
+                mediaPaths = dlg.mediaPaths,
+                startIndex = dlg.startIndex,
+                isVideo = dlg.isVideo,
+                onDismiss = { activeDialog = null }
             )
         }
         is CommanderDialog.ElevatedAccess -> {
@@ -2582,6 +2700,412 @@ private fun ElevatedAccessDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.action_close), color = CommanderColors.TextPrimary)
+            }
+        }
+    )
+}
+
+
+@Composable
+private fun UpdateDialog(
+    info: UpdateInfo,
+    isDownloading: Boolean,
+    progress: Float,
+    hasDownloadedApk: Boolean,
+    errorMessage: String?,
+    onDownloadAndInstall: () -> Unit,
+    onInstallNow: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { if (!isDownloading) onDismiss() },
+        containerColor = CommanderColors.BgCard,
+        titleContentColor = CommanderColors.TextPrimary,
+        textContentColor = CommanderColors.TextSecondary,
+        title = {
+            Text(
+                text = "Update Available (${info.tagName})",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = CommanderColors.TextPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Current: v${BuildConfig.VERSION_NAME} → New: ${info.tagName}",
+                    fontSize = 12.sp,
+                    color = CommanderColors.AccentCyan,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (info.apkSizeBytes > 0L) {
+                    Text(
+                        text = "APK Size: ${Formatters.formatSize(info.apkSizeBytes)}",
+                        fontSize = 11.sp,
+                        color = CommanderColors.TextMuted
+                    )
+                }
+                Text(
+                    text = info.releaseNotes.take(600),
+                    fontSize = 12.sp,
+                    color = CommanderColors.TextSecondary,
+                    lineHeight = 16.sp
+                )
+                if (isDownloading) {
+                    val pct = (progress * 100f).toInt().coerceIn(0, 100)
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                        color = CommanderColors.AccentGreen,
+                        trackColor = CommanderColors.BorderSubtle,
+                        gapSize = 0.dp,
+                        drawStopIndicator = {}
+                    )
+                    Text(
+                        text = "Downloading update... $pct%",
+                        fontSize = 11.sp,
+                        color = CommanderColors.AccentGreen
+                    )
+                }
+                if (errorMessage != null) {
+                    Text(
+                        text = errorMessage,
+                        fontSize = 11.sp,
+                        color = CommanderColors.AccentRed
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isDownloading) {
+                Text("Later", color = CommanderColors.TextMuted)
+            }
+        },
+        confirmButton = {
+            if (hasDownloadedApk && !isDownloading) {
+                Button(
+                    onClick = onInstallNow,
+                    colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentGreen)
+                ) {
+                    Text("Install Update", color = Color.White)
+                }
+            } else {
+                Button(
+                    onClick = onDownloadAndInstall,
+                    enabled = !isDownloading,
+                    colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentCyan)
+                ) {
+                    Text(
+                        if (isDownloading) "Downloading..." else "Download & Install",
+                        color = Color.White
+                    )
+                }
+            }
+        }
+    )
+}
+
+
+@Composable
+private fun AppManagerDialog(
+    apps: List<InstalledAppItem>,
+    isLoading: Boolean,
+    includeSystem: Boolean,
+    onToggleSystem: (Boolean) -> Unit,
+    onBackup: (InstalledAppItem) -> Unit,
+    onInfo: (InstalledAppItem) -> Unit,
+    onUninstall: (InstalledAppItem) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(apps, query) {
+        if (query.isBlank()) apps else {
+            val q = query.trim().lowercase()
+            apps.filter { it.appName.lowercase().contains(q) || it.packageName.lowercase().contains(q) }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CommanderColors.BgCard,
+        titleContentColor = CommanderColors.TextPrimary,
+        textContentColor = CommanderColors.TextSecondary,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "App Manager (${filtered.size})",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CommanderColors.TextPrimary
+                )
+                TextButton(onClick = { onToggleSystem(!includeSystem) }) {
+                    Text(
+                        if (includeSystem) "Hide System" else "Show System",
+                        fontSize = 11.sp,
+                        color = CommanderColors.AccentCyan
+                    )
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Filter app name or package...", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (isLoading) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(180.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = CommanderColors.AccentCyan)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().height(340.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        itemsIndexed(filtered, key = { _, it -> it.packageName }) { _, app ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(CommanderColors.BgPane)
+                                    .border(1.dp, CommanderColors.BorderSubtle, RoundedCornerShape(8.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "${app.appName} (v${app.versionName})",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = CommanderColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${app.packageName} · ${Formatters.formatSize(app.apkSizeBytes)}",
+                                    fontSize = 11.sp,
+                                    color = CommanderColors.TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TextButton(onClick = { onBackup(app) }) {
+                                        Text("Backup APK", fontSize = 11.sp, color = CommanderColors.AccentCyan)
+                                    }
+                                    TextButton(onClick = { onInfo(app) }) {
+                                        Text("Info", fontSize = 11.sp, color = CommanderColors.TextSecondary)
+                                    }
+                                    if (!app.isSystemApp) {
+                                        TextButton(onClick = { onUninstall(app) }) {
+                                            Text("Uninstall", fontSize = 11.sp, color = CommanderColors.AccentRed)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_close), color = CommanderColors.TextPrimary)
+            }
+        }
+    )
+}
+
+private fun formatMediaMs(ms: Int): String {
+    val totalSec = (ms / 1000).coerceAtLeast(0)
+    val min = totalSec / 60
+    val sec = totalSec % 60
+    return "%d:%02d".format(min, sec)
+}
+
+@Composable
+private fun MediaPlayerDialog(
+    mediaPaths: List<String>,
+    startIndex: Int,
+    isVideo: Boolean,
+    onDismiss: () -> Unit
+) {
+    if (mediaPaths.isEmpty()) {
+        onDismiss()
+        return
+    }
+    var currentIndex by remember { mutableStateOf(startIndex.coerceIn(0, mediaPaths.lastIndex)) }
+    val currentPath = mediaPaths[currentIndex]
+    val fileName = File(currentPath).name
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF141418),
+        titleContentColor = Color.White,
+        textContentColor = Color(0xFFDDDDDD),
+        title = {
+            Column {
+                Text(
+                    text = fileName,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${if (isVideo) "Video" else "Audio"} · ${currentIndex + 1} / ${mediaPaths.size}",
+                    fontSize = 11.sp,
+                    color = Color(0xFFAAAAAA)
+                )
+            }
+        },
+        text = {
+            if (isVideo) {
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            val controller = MediaController(ctx)
+                            controller.setAnchorView(this)
+                            setMediaController(controller)
+                            setVideoPath(currentPath)
+                            setOnPreparedListener { start() }
+                        }
+                    },
+                    update = { vv ->
+                        val tagPath = vv.tag as? String
+                        if (tagPath != currentPath) {
+                            vv.tag = currentPath
+                            vv.setVideoPath(currentPath)
+                            vv.start()
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(300.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                )
+            } else {
+                var isPlaying by remember(currentPath) { mutableStateOf(false) }
+                var positionMs by remember(currentPath) { mutableStateOf(0) }
+                var durationMs by remember(currentPath) { mutableStateOf(1) }
+                val player = remember(currentPath) {
+                    MediaPlayer().apply {
+                        runCatching {
+                            setDataSource(currentPath)
+                            prepare()
+                            durationMs = duration.coerceAtLeast(1)
+                            start()
+                            isPlaying = true
+                        }
+                    }
+                }
+                DisposableEffect(player) {
+                    onDispose {
+                        runCatching {
+                            if (player.isPlaying) player.stop()
+                            player.release()
+                        }
+                    }
+                }
+                LaunchedEffect(player, isPlaying) {
+                    while (isPlaying) {
+                        positionMs = runCatching { player.currentPosition }.getOrDefault(0)
+                        if (runCatching { !player.isPlaying }.getOrDefault(true)) {
+                            isPlaying = false
+                        }
+                        delay(250)
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Slider(
+                        value = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
+                        onValueChange = { frac ->
+                            val target = (frac * durationMs).toInt()
+                            runCatching { player.seekTo(target) }
+                            positionMs = target
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(formatMediaMs(positionMs), fontSize = 11.sp, color = Color(0xFFBBBBBB))
+                        Text(formatMediaMs(durationMs), fontSize = 11.sp, color = Color(0xFFBBBBBB))
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            enabled = currentIndex > 0,
+                            onClick = { if (currentIndex > 0) currentIndex-- }
+                        ) {
+                            Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = Color.White)
+                        }
+                        Button(
+                            onClick = {
+                                runCatching {
+                                    if (player.isPlaying) {
+                                        player.pause()
+                                        isPlaying = false
+                                    } else {
+                                        player.start()
+                                        isPlaying = true
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentCyan)
+                        ) {
+                            Icon(
+                                if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                tint = Color.White
+                            )
+                        }
+                        IconButton(
+                            enabled = currentIndex < mediaPaths.lastIndex,
+                            onClick = { if (currentIndex < mediaPaths.lastIndex) currentIndex++ }
+                        ) {
+                            Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (isVideo && mediaPaths.size > 1) {
+                    TextButton(
+                        enabled = currentIndex > 0,
+                        onClick = { if (currentIndex > 0) currentIndex-- }
+                    ) {
+                        Text("Prev", color = Color(0xFFCCCCCC))
+                    }
+                    TextButton(
+                        enabled = currentIndex < mediaPaths.lastIndex,
+                        onClick = { if (currentIndex < mediaPaths.lastIndex) currentIndex++ }
+                    ) {
+                        Text("Next", color = Color(0xFFCCCCCC))
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.action_close), color = Color.White)
+                }
             }
         }
     )

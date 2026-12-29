@@ -12,10 +12,10 @@
     <string name="about_feat_dual_desc">Two folders side by side, resizable Details panel, Quick Compare panels, sticky single-click multi-select, and multi-file drag-and-drop with hold delay.</string>
     <string name="about_feat_archive_title">Archive Manager</string>
     <string name="about_feat_archive_desc">Browse .zip contents, extract .zip, .7z (including password-protected), .tar, .tar.gz/.tgz, and .gz, plus create .zip or .tar.gz.</string>
-    <string name="about_feat_editor_title">Built-in Text &amp; Image Viewers</string>
-    <string name="about_feat_editor_desc">Edit UTF-8 text/code files (auto read-only &gt; 256 KB) and view images in a dark lightbox with zoom, pan, and Prev/Next.</string>
+    <string name="about_feat_editor_title">Built-in Text, Image &amp; Media Players</string>
+    <string name="about_feat_editor_desc">Edit UTF-8 text/code (&gt; 256 KB read-only), view images with zoom/pan, and play audio/video right inside the app.</string>
     <string name="about_feat_power_title">Power Tools</string>
-    <string name="about_feat_power_desc">Duplicate Finder (size + MD5), Disk Usage Analyzer, MD5/SHA-256 checksums, recursive search, Batch Rename, APK info &amp; installer, Trash with Restore/Empty, and Undo.</string>
+    <string name="about_feat_power_desc">App Manager (list &amp; backup APKs), Duplicate Finder, Disk Usage Analyzer, MD5/SHA-256, recursive search, Batch Rename, Trash (Restore/Empty), and Undo.</string>
     <string name="about_feat_sys_title">System Integration</string>
     <string name="about_feat_sys_desc">Open With for archives &amp; text/code, desktop keyboard shortcuts (Ctrl+C/X/V/A/R, F2, F3, F5/F6, F7, Del, Esc), and Root/Shizuku Android/data access.</string>
     <string name="action_close">Close</string>
@@ -42,4 +42,6 @@
     <string name="menu_empty_trash">Empty Trash</string>
     <string name="action_undo">Undo</string>
     <string name="menu_elevated_access">Android/data (Root / Shizuku)</string>
+    <string name="menu_check_updates">Check for Updates</string>
+    <string name="menu_app_manager">App Manager (Backup APK)</string>
 </resources>

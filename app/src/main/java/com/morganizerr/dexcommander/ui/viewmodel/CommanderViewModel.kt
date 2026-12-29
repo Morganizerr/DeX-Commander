@@ -11,7 +11,12 @@ import android.widget.Toast
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.morganizerr.dexcommander.BuildConfig
+import com.morganizerr.dexcommander.core.AppManager
+import com.morganizerr.dexcommander.core.AppUpdater
+import com.morganizerr.dexcommander.core.InstalledAppItem
 import com.morganizerr.dexcommander.core.CommanderPrefs
+import com.morganizerr.dexcommander.core.UpdateInfo
 import com.morganizerr.dexcommander.core.CompareResult
 import com.morganizerr.dexcommander.core.DiskUsageItem
 import com.morganizerr.dexcommander.core.DuplicateGroup
@@ -72,6 +77,145 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         ElevatedStatus(shizukuRunning = false, shizukuGranted = false, rootAvailable = false)
     )
     val elevatedStatus: StateFlow<ElevatedStatus> = _elevatedStatus.asStateFlow()
+
+    private val _availableUpdate = MutableStateFlow<UpdateInfo?>(null)
+    val availableUpdate: StateFlow<UpdateInfo?> = _availableUpdate.asStateFlow()
+
+    private val _isCheckingUpdate = MutableStateFlow(false)
+    val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
+
+    private val _isDownloadingUpdate = MutableStateFlow(false)
+    val isDownloadingUpdate: StateFlow<Boolean> = _isDownloadingUpdate.asStateFlow()
+
+    private val _updateDownloadProgress = MutableStateFlow(0f)
+    val updateDownloadProgress: StateFlow<Float> = _updateDownloadProgress.asStateFlow()
+
+    private val _downloadedUpdateApk = MutableStateFlow<File?>(null)
+    val downloadedUpdateApk: StateFlow<File?> = _downloadedUpdateApk.asStateFlow()
+
+    private val _updateError = MutableStateFlow<String?>(null)
+    val updateError: StateFlow<String?> = _updateError.asStateFlow()
+
+    private val _installedApps = MutableStateFlow<List<InstalledAppItem>>(emptyList())
+    val installedApps: StateFlow<List<InstalledAppItem>> = _installedApps.asStateFlow()
+
+    private val _isLoadingApps = MutableStateFlow(false)
+    val isLoadingApps: StateFlow<Boolean> = _isLoadingApps.asStateFlow()
+
+    private val _includeSystemApps = MutableStateFlow(false)
+    val includeSystemApps: StateFlow<Boolean> = _includeSystemApps.asStateFlow()
+
+    fun loadInstalledApps(includeSystem: Boolean = _includeSystemApps.value) {
+        _includeSystemApps.value = includeSystem
+        _isLoadingApps.value = true
+        viewModelScope.launch {
+            val list = withContext(Dispatchers.IO) {
+                AppManager.listInstalledApps(getApplication(), includeSystem)
+            }
+            _installedApps.value = list
+            _isLoadingApps.value = false
+        }
+    }
+
+    fun backupAppApk(app: InstalledAppItem) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                AppManager.backupApk(app, rootPath)
+            }
+            res.onSuccess { dest ->
+                notifyStatus("APK backed up: ${dest.name}")
+                refreshAll()
+            }.onFailure { err ->
+                notifyStatus("Backup failed: ${err.message}")
+            }
+        }
+    }
+
+    fun checkForUpdates(silent: Boolean = false) {
+        if (_isCheckingUpdate.value) return
+        _isCheckingUpdate.value = true
+        _updateError.value = null
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                AppUpdater.checkForUpdate(BuildConfig.VERSION_NAME)
+            }
+            _isCheckingUpdate.value = false
+            res.onSuccess { info ->
+                if (info != null) {
+                    _availableUpdate.value = info
+                    notifyStatus("Update available: ${info.tagName}")
+                } else if (!silent) {
+                    notifyStatus("You're on the latest version (v${BuildConfig.VERSION_NAME})")
+                }
+            }.onFailure { err ->
+                if (!silent) {
+                    val msg = err.message ?: "Failed to check updates"
+                    _updateError.value = msg
+                    notifyStatus(msg)
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val info = _availableUpdate.value ?: return
+        if (info.apkUrl.isBlank()) {
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(info.htmlUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                getApplication<Application>().startActivity(intent)
+            }
+            return
+        }
+        if (_isDownloadingUpdate.value) return
+        _isDownloadingUpdate.value = true
+        _updateDownloadProgress.value = 0f
+        _updateError.value = null
+
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                AppUpdater.downloadApk(
+                    context = getApplication(),
+                    apkUrl = info.apkUrl,
+                    apkName = info.apkName
+                ) { done, total ->
+                    if (total > 0L) {
+                        _updateDownloadProgress.value = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    }
+                }
+            }
+            _isDownloadingUpdate.value = false
+            res.onSuccess { file ->
+                _downloadedUpdateApk.value = file
+                _updateDownloadProgress.value = 1f
+                installDownloadedUpdate()
+            }.onFailure { err ->
+                val msg = err.message ?: "Download failed"
+                _updateError.value = msg
+                notifyStatus(msg)
+            }
+        }
+    }
+
+    fun installDownloadedUpdate() {
+        val apk = _downloadedUpdateApk.value ?: return
+        val res = AppUpdater.installApk(getApplication(), apk)
+        res.onSuccess { started ->
+            if (!started) {
+                notifyStatus("Allow installing unknown apps, then tap Install")
+            }
+        }.onFailure { err ->
+            val msg = err.message ?: "Failed to launch installer"
+            _updateError.value = msg
+            notifyStatus(msg)
+        }
+    }
+
+    fun dismissUpdate() {
+        _availableUpdate.value = null
+        _updateError.value = null
+    }
 
     fun refreshElevatedStatus() {
         viewModelScope.launch {
