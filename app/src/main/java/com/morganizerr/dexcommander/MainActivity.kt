@@ -2485,7 +2485,7 @@ private fun ElevatedAccessDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = CommanderColors.BgElevated,
+        containerColor = CommanderColors.BgCard,
         titleContentColor = CommanderColors.TextPrimary,
         textContentColor = CommanderColors.TextSecondary,
         title = {
