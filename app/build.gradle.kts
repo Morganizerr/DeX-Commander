@@ -12,8 +12,8 @@ android {
         applicationId = "com.morganizerr.dexcommander"
         minSdk = 29
         targetSdk = 29
-        versionCode = 19
-        versionName = "2.0.3"
+        versionCode = 20
+        versionName = "2.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -69,6 +69,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.commons.compress)
     implementation(libs.tukaani.xz)
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
 
     testImplementation(libs.junit)
 }

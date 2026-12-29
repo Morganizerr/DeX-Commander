@@ -17,7 +17,7 @@
     <string name="about_feat_power_title">Power Tools</string>
     <string name="about_feat_power_desc">Duplicate Finder (ukuran + MD5), Disk Usage Analyzer, checksum MD5/SHA-256, pencarian rekursif, Batch Rename, info &amp; instalasi APK, Trash (Restore/Empty), dan Undo.</string>
     <string name="about_feat_sys_title">Integrasi Sistem</string>
-    <string name="about_feat_sys_desc">Dukungan Open With untuk arsip dan file teks/kode serta pintasan keyboard desktop (Ctrl+C/X/V/A/R, F2, F3, F5/F6, F7, Del, Esc).</string>
+    <string name="about_feat_sys_desc">Open With untuk arsip &amp; teks/kode, pintasan keyboard desktop (Ctrl+C/X/V/A/R, F2, F3, F5/F6, F7, Del, Esc), serta akses Android/data via Root/Shizuku.</string>
     <string name="action_close">Tutup</string>
     <string name="action_cancel">Batal</string>
     <string name="action_about">Tentang</string>
@@ -41,4 +41,5 @@
     <string name="menu_compare_panels">Bandingkan Panel</string>
     <string name="menu_empty_trash">Kosongkan Sampah</string>
     <string name="action_undo">Urungkan</string>
+    <string name="menu_elevated_access">Android/data (Root / Shizuku)</string>
 </resources>

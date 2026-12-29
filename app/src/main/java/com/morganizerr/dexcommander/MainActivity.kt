@@ -139,7 +139,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.morganizerr.dexcommander.core.ElevatedAccess
+import com.morganizerr.dexcommander.core.ElevatedMode
+import com.morganizerr.dexcommander.core.ElevatedStatus
 import com.morganizerr.dexcommander.core.Formatters
+import rikka.shizuku.Shizuku
 import com.morganizerr.dexcommander.core.PowerFeatures
 import com.morganizerr.dexcommander.model.ClipboardMode
 import com.morganizerr.dexcommander.model.FileCategory
@@ -159,6 +163,7 @@ import com.morganizerr.dexcommander.ui.viewmodel.CommanderViewModel
 import java.io.File
 
 private sealed class CommanderDialog {
+    data object ElevatedAccess : CommanderDialog()
     data object NewFolder : CommanderDialog()
     data object NewFile : CommanderDialog()
     data class Rename(val initialName: String) : CommanderDialog()
@@ -246,10 +251,31 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val shizukuPermissionListener =
+        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+            if (requestCode == ElevatedAccess.SHIZUKU_REQUEST_CODE) {
+                viewModel.refreshElevatedStatus()
+                if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                    viewModel.setElevatedMode(ElevatedMode.SHIZUKU)
+                }
+            }
+        }
+
+    override fun onStart() {
+        super.onStart()
+        runCatching { Shizuku.addRequestPermissionResultListener(shizukuPermissionListener) }
+    }
+
+    override fun onStop() {
+        runCatching { Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener) }
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         val granted = checkStorageGranted()
         viewModel.setStoragePermission(granted)
+        viewModel.refreshElevatedStatus()
     }
 
     private fun checkStorageGranted(): Boolean {
@@ -267,6 +293,8 @@ class MainActivity : ComponentActivity() {
 private fun CommanderRootScreen(vm: CommanderViewModel) {
     val context = LocalContext.current
     val leftPane by vm.leftPane.collectAsState()
+    val elevatedMode by vm.elevatedMode.collectAsState()
+    val elevatedStatus by vm.elevatedStatus.collectAsState()
     val rightPane by vm.rightPane.collectAsState()
     val activeSide by vm.activeSide.collectAsState()
     val dualPane by vm.dualPane.collectAsState()
@@ -851,6 +879,14 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                                     )
                                 }
                                 HorizontalDivider(color = CommanderColors.BorderSubtle)
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.menu_elevated_access), color = CommanderColors.AccentAmber, fontSize = 13.sp) },
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        vm.refreshElevatedStatus()
+                                        activeDialog = CommanderDialog.ElevatedAccess
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.action_about), color = CommanderColors.AccentCyan, fontSize = 13.sp) },
                                     onClick = { moreMenuExpanded = false; activeDialog = CommanderDialog.About }
@@ -1487,6 +1523,25 @@ private fun CommanderRootScreen(vm: CommanderViewModel) {
                         Text(stringResource(R.string.action_cancel), color = CommanderColors.TextSecondary)
                     }
                 }
+            )
+        }
+        is CommanderDialog.ElevatedAccess -> {
+            ElevatedAccessDialog(
+                currentMode = elevatedMode,
+                status = elevatedStatus,
+                onRefresh = { vm.refreshElevatedStatus() },
+                onSelectMode = { mode ->
+                    if (mode == ElevatedMode.SHIZUKU && !elevatedStatus.shizukuGranted) {
+                        vm.requestShizukuPermission()
+                    } else {
+                        vm.setElevatedMode(mode)
+                    }
+                },
+                onOpenPath = { path ->
+                    vm.navigateTo(activeSide, path)
+                    activeDialog = null
+                },
+                onDismiss = { activeDialog = null }
             )
         }
         is CommanderDialog.About -> {
@@ -2413,6 +2468,120 @@ private fun ImageViewerDialog(
                 TextButton(onClick = onDismiss) {
                     Text(stringResource(R.string.action_close), color = CommanderColors.AccentCyan)
                 }
+            }
+        }
+    )
+}
+
+
+@Composable
+private fun ElevatedAccessDialog(
+    currentMode: ElevatedMode,
+    status: ElevatedStatus,
+    onRefresh: () -> Unit,
+    onSelectMode: (ElevatedMode) -> Unit,
+    onOpenPath: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CommanderColors.BgElevated,
+        titleContentColor = CommanderColors.TextPrimary,
+        textContentColor = CommanderColors.TextSecondary,
+        title = {
+            Text(
+                text = stringResource(R.string.menu_elevated_access),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = CommanderColors.TextPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Active mode: ${currentMode.label}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CommanderColors.AccentCyan
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(CommanderColors.BgPane)
+                        .border(1.dp, CommanderColors.BorderSubtle, RoundedCornerShape(8.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Shizuku: ${when {
+                            status.shizukuGranted -> "Running & Granted"
+                            status.shizukuRunning -> "Running (Needs Permission)"
+                            else -> "Not Running"
+                        }}",
+                        fontSize = 12.sp,
+                        color = if (status.shizukuGranted) CommanderColors.AccentGreen else CommanderColors.TextPrimary
+                    )
+                    Text(
+                        text = "Root (su): ${if (status.rootAvailable) "Available" else "Not Found"}",
+                        fontSize = 12.sp,
+                        color = if (status.rootAvailable) CommanderColors.AccentGreen else CommanderColors.TextMuted
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = { onSelectMode(ElevatedMode.NONE) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Normal", fontSize = 11.sp, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { onSelectMode(ElevatedMode.SHIZUKU) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            if (status.shizukuGranted) "Shizuku" else "Grant Shizuku",
+                            fontSize = 11.sp,
+                            maxLines = 1
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onSelectMode(ElevatedMode.ROOT) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Root", fontSize = 11.sp, maxLines = 1)
+                    }
+                }
+
+                HorizontalDivider(color = CommanderColors.BorderSubtle)
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onOpenPath(ElevatedAccess.ANDROID_DATA_PATH) },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentCyan)
+                    ) {
+                        Text("Android/data", fontSize = 11.sp, color = Color.White, maxLines = 1)
+                    }
+                    Button(
+                        onClick = { onOpenPath(ElevatedAccess.ANDROID_OBB_PATH) },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = CommanderColors.AccentCyan)
+                    ) {
+                        Text("Android/obb", fontSize = 11.sp, color = Color.White, maxLines = 1)
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onRefresh) {
+                Text("Refresh", color = CommanderColors.AccentCyan)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_close), color = CommanderColors.TextPrimary)
             }
         }
     )

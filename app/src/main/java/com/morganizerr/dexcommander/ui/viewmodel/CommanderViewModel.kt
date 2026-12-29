@@ -15,6 +15,9 @@ import com.morganizerr.dexcommander.core.CommanderPrefs
 import com.morganizerr.dexcommander.core.CompareResult
 import com.morganizerr.dexcommander.core.DiskUsageItem
 import com.morganizerr.dexcommander.core.DuplicateGroup
+import com.morganizerr.dexcommander.core.ElevatedAccess
+import com.morganizerr.dexcommander.core.ElevatedMode
+import com.morganizerr.dexcommander.core.ElevatedStatus
 import com.morganizerr.dexcommander.core.FileHashes
 import com.morganizerr.dexcommander.core.FileOperations
 import com.morganizerr.dexcommander.core.Formatters
@@ -61,6 +64,42 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         )
     )
     val leftPane: StateFlow<PaneState> = _leftPane.asStateFlow()
+
+    private val _elevatedMode = MutableStateFlow(prefs.elevatedMode)
+    val elevatedMode: StateFlow<ElevatedMode> = _elevatedMode.asStateFlow()
+
+    private val _elevatedStatus = MutableStateFlow(
+        ElevatedStatus(shizukuRunning = false, shizukuGranted = false, rootAvailable = false)
+    )
+    val elevatedStatus: StateFlow<ElevatedStatus> = _elevatedStatus.asStateFlow()
+
+    fun refreshElevatedStatus() {
+        viewModelScope.launch {
+            val status = withContext(Dispatchers.IO) { ElevatedAccess.checkStatus() }
+            _elevatedStatus.value = status
+        }
+    }
+
+    fun setElevatedMode(mode: ElevatedMode) {
+        _elevatedMode.value = mode
+        prefs.elevatedMode = mode
+        notifyStatus("Android/data mode: ${mode.label}")
+        refreshAll()
+    }
+
+    fun requestShizukuPermission() {
+        val granted = ElevatedAccess.requestShizukuPermission()
+        if (granted) {
+            _elevatedMode.value = ElevatedMode.SHIZUKU
+            prefs.elevatedMode = ElevatedMode.SHIZUKU
+            notifyStatus("Shizuku granted")
+            refreshElevatedStatus()
+            refreshAll()
+        } else {
+            notifyStatus("Grant Shizuku permission when prompted")
+            refreshElevatedStatus()
+        }
+    }
 
     private val _rightPane = MutableStateFlow(
         PaneState(
@@ -426,13 +465,37 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
                         state.sortField,
                         state.sortAscending
                     )
+                } else if (
+                    _elevatedMode.value != ElevatedMode.NONE &&
+                    ElevatedAccess.isRestrictedPath(state.currentPath)
+                ) {
+                    ElevatedAccess.listDirectory(
+                        state.currentPath,
+                        _showHidden.value,
+                        state.sortField,
+                        state.sortAscending,
+                        _elevatedMode.value
+                    )
                 } else {
-                    FileOperations.listDirectory(
+                    val normal = FileOperations.listDirectory(
                         state.currentPath,
                         _showHidden.value,
                         state.sortField,
                         state.sortAscending
                     )
+                    if (
+                        ElevatedAccess.isRestrictedPath(state.currentPath) &&
+                        normal.getOrNull().orEmpty().none { it.category != FileCategory.PARENT } &&
+                        _elevatedMode.value != ElevatedMode.NONE
+                    ) {
+                        ElevatedAccess.listDirectory(
+                            state.currentPath,
+                            _showHidden.value,
+                            state.sortField,
+                            state.sortAscending,
+                            _elevatedMode.value
+                        )
+                    } else normal
                 }
             }
 
@@ -780,7 +843,7 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         val destDir = File(targetPane.currentPath)
-        val sources = clip.sourcePaths.map { File(it) }.filter { it.exists() }
+        val sources = clip.sourcePaths.map { File(it) }.filter { it.exists() || (_elevatedMode.value != ElevatedMode.NONE && ElevatedAccess.isRestrictedPath(it.absolutePath)) }
         if (sources.isEmpty()) {
             notifyStatus("Source files no longer exist")
             _clipboard.value = null
@@ -793,11 +856,23 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             total = sources.size
         ) { onProgress ->
             var ok = 0
+            val mode = _elevatedMode.value
+            val useElevated = mode != ElevatedMode.NONE && (
+                ElevatedAccess.isRestrictedPath(destDir.absolutePath) ||
+                    sources.any { ElevatedAccess.isRestrictedPath(it.absolutePath) }
+                )
             sources.forEachIndexed { i, src ->
                 onProgress(src.name, i + 1)
-                if (isMove) FileOperations.moveRecursive(src, destDir, overwrite = false)
-                else FileOperations.copyRecursive(src, destDir, overwrite = false)
-                ok++
+                val success = if (useElevated) {
+                    if (isMove) ElevatedAccess.move(src.absolutePath, destDir.absolutePath, mode)
+                    else ElevatedAccess.copy(src.absolutePath, destDir.absolutePath, mode)
+                } else {
+                    runCatching {
+                        if (isMove) FileOperations.moveRecursive(src, destDir, overwrite = false)
+                        else FileOperations.copyRecursive(src, destDir, overwrite = false)
+                    }.isSuccess
+                }
+                if (success) ok++
             }
             if (isMove) _clipboard.value = null
             "$ok item(s) ${if (isMove) "moved" else "copied"}"
@@ -830,12 +905,24 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
             total = targets.size
         ) { onProgress ->
             var ok = 0
+            val mode = _elevatedMode.value
+            val useElevated = mode != ElevatedMode.NONE && (
+                ElevatedAccess.isRestrictedPath(destDir.absolutePath) ||
+                    targets.any { ElevatedAccess.isRestrictedPath(it.path) }
+                )
             targets.forEachIndexed { i, entry ->
                 onProgress(entry.name, i + 1)
                 val f = File(entry.path)
-                if (isMove) FileOperations.moveRecursive(f, destDir, overwrite = false)
-                else FileOperations.copyRecursive(f, destDir, overwrite = false)
-                ok++
+                val success = if (useElevated) {
+                    if (isMove) ElevatedAccess.move(entry.path, destDir.absolutePath, mode)
+                    else ElevatedAccess.copy(entry.path, destDir.absolutePath, mode)
+                } else {
+                    runCatching {
+                        if (isMove) FileOperations.moveRecursive(f, destDir, overwrite = false)
+                        else FileOperations.copyRecursive(f, destDir, overwrite = false)
+                    }.isSuccess
+                }
+                if (success) ok++
             }
             "$ok item(s) ${if (isMove) "moved" else "copied"} to ${destDir.name}"
         }
@@ -849,7 +936,14 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
-                FileOperations.createDirectory(pane.currentPath, name)
+                val mode = _elevatedMode.value
+                if (mode != ElevatedMode.NONE && ElevatedAccess.isRestrictedPath(pane.currentPath)) {
+                    val target = File(pane.currentPath, name.trim())
+                    if (ElevatedAccess.mkdir(target.absolutePath, mode)) Result.success(target)
+                    else Result.failure(IllegalStateException("Failed via ${mode.label}"))
+                } else {
+                    FileOperations.createDirectory(pane.currentPath, name)
+                }
             }
             res.onSuccess {
                 refreshAll()
@@ -925,7 +1019,15 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         val target = getTargetEntries(pane.side).firstOrNull() ?: return
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
-                FileOperations.renameEntry(target.path, newName)
+                val mode = _elevatedMode.value
+                if (mode != ElevatedMode.NONE && ElevatedAccess.isRestrictedPath(target.path)) {
+                    val src = File(target.path)
+                    val dst = File(src.parentFile ?: src, newName.trim())
+                    if (ElevatedAccess.rename(src.absolutePath, dst.absolutePath, mode)) Result.success(dst)
+                    else Result.failure(IllegalStateException("Failed via ${mode.label}"))
+                } else {
+                    FileOperations.renameEntry(target.path, newName)
+                }
             }
             res.onSuccess {
                 refreshAll()
@@ -1114,9 +1216,15 @@ class CommanderViewModel(application: Application) : AndroidViewModel(applicatio
         if (targets.isEmpty()) return
         runBatchOperation(title = "Deleting", total = targets.size) { onProgress ->
             var deleted = 0
+            val mode = _elevatedMode.value
             targets.forEachIndexed { i, entry ->
                 onProgress(entry.name, i + 1)
-                if (FileOperations.deleteRecursive(File(entry.path))) deleted++
+                val ok = if (mode != ElevatedMode.NONE && ElevatedAccess.isRestrictedPath(entry.path)) {
+                    ElevatedAccess.delete(entry.path, mode)
+                } else {
+                    FileOperations.deleteRecursive(File(entry.path))
+                }
+                if (ok) deleted++
             }
             "$deleted item(s) deleted"
         }

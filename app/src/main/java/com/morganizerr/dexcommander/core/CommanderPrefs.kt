@@ -54,4 +54,10 @@ class CommanderPrefs(context: Context) {
     var pinnedPaths: Set<String>
         get() = prefs.getStringSet("pinned_paths", emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit().putStringSet("pinned_paths", value).apply()
+
+    var elevatedMode: ElevatedMode
+        get() = runCatching {
+            ElevatedMode.valueOf(prefs.getString("elevated_mode", ElevatedMode.NONE.name) ?: ElevatedMode.NONE.name)
+        }.getOrDefault(ElevatedMode.NONE)
+        set(value) = prefs.edit().putString("elevated_mode", value.name).apply()
 }
